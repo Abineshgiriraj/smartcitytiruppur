@@ -139,7 +139,7 @@ class HistoricalAttachmentImporter
     }
 
     /**
-     * Scan the proofs folder, register newly detected files in tracking table
+     * Scan the proofs folder, register newly detected files in tracking table efficiently
      */
     public function scanSourceFolder(): int
     {
@@ -151,39 +151,77 @@ class HistoricalAttachmentImporter
             return 0;
         }
 
-        $newCount = 0;
-        $totalFiles = 0;
-        $batch = [];
-        $checkStmt = $this->pdo->prepare("SELECT id FROM historical_attachment_imports WHERE filename = ? LIMIT 1");
-        $insertStmt = $this->pdo->prepare("INSERT IGNORE INTO historical_attachment_imports 
-            (filename, file_size, match_type, status, created_at, updated_at) 
-            VALUES (:filename, :file_size, :match_type, 'pending', NOW(), NOW())");
-
+        $allFiles = [];
         while (($f = readdir($dirHandle)) !== false) {
-            if ($f === '.' || $f === '..') continue;
-            $totalFiles++;
+            if ($f !== '.' && $f !== '..') {
+                $allFiles[] = $f;
+            }
+        }
+        closedir($dirHandle);
+
+        $totalFiles = count($allFiles);
+        if ($totalFiles === 0) {
+            return 0;
+        }
+
+        // Fetch already known filenames into memory to avoid 25,000 separate INSERT queries
+        $existingFilenames = $this->pdo->query("SELECT filename FROM historical_attachment_imports")->fetchAll(PDO::FETCH_COLUMN);
+        $existingMap = array_flip($existingFilenames);
+
+        $newCount = 0;
+        $batch = [];
+        $batchSize = 500;
+
+        $insertSql = "INSERT INTO historical_attachment_imports (filename, file_size, match_type, status, created_at, updated_at) VALUES ";
+
+        foreach ($allFiles as $f) {
+            if (isset($existingMap[$f])) {
+                continue;
+            }
 
             $parsed = $this->parseFilename($f);
             $fullPath = $this->sourceDir . DIRECTORY_SEPARATOR . $f;
             $size = @filesize($fullPath) ?: 0;
             $matchType = $parsed['type'] === 'invalid' ? 'skipped' : $parsed['type'];
 
-            $insertStmt->execute([
-                ':filename' => $f,
-                ':file_size' => $size,
-                ':match_type' => $matchType
-            ]);
-            if ($insertStmt->rowCount() > 0) {
-                $newCount++;
+            $batch[] = [
+                'filename' => $f,
+                'file_size' => $size,
+                'match_type' => $matchType
+            ];
+            $newCount++;
+
+            if (count($batch) >= $batchSize) {
+                $this->insertBatch($batch);
+                $batch = [];
             }
         }
-        closedir($dirHandle);
+
+        if (!empty($batch)) {
+            $this->insertBatch($batch);
+        }
 
         $this->pdo->prepare("UPDATE historical_attachment_import_state 
             SET total_detected = ?, last_scanned_at = NOW(), updated_at = NOW() 
             WHERE id = 1")->execute([$totalFiles]);
 
         return $newCount;
+    }
+
+    private function insertBatch(array $batch): void
+    {
+        if (empty($batch)) return;
+        $placeholders = [];
+        $values = [];
+        foreach ($batch as $item) {
+            $placeholders[] = "(?, ?, ?, 'pending', NOW(), NOW())";
+            $values[] = $item['filename'];
+            $values[] = $item['file_size'];
+            $values[] = $item['match_type'];
+        }
+        $sql = "INSERT IGNORE INTO historical_attachment_imports (filename, file_size, match_type, status, created_at, updated_at) VALUES " . implode(',', $placeholders);
+        $stmt = $this->pdo->prepare($sql);
+        $stmt->execute($values);
     }
 
     /**
@@ -303,6 +341,25 @@ class HistoricalAttachmentImporter
     }
 
     /**
+     * Resolve the PHP CLI binary path accurately across Windows Apache and CLI environments
+     */
+    private function resolvePhpCli(): string
+    {
+        $candidates = [
+            'D:\\XAMPP\\php\\php.exe',
+            'C:\\xampp\\php\\php.exe',
+            dirname(PHP_BINARY) . DIRECTORY_SEPARATOR . 'php.exe',
+            dirname(dirname(PHP_BINARY)) . DIRECTORY_SEPARATOR . 'php' . DIRECTORY_SEPARATOR . 'php.exe'
+        ];
+        foreach ($candidates as $c) {
+            if (file_exists($c) && is_file($c)) {
+                return $c;
+            }
+        }
+        return 'php';
+    }
+
+    /**
      * Start worker in the background (CLI process)
      */
     public function startWorker(): array
@@ -321,9 +378,11 @@ class HistoricalAttachmentImporter
             return ['ok' => false, 'message' => 'Worker script not found at bin/import-attachments-worker.php'];
         }
 
-        $phpCli = PHP_BINARY;
+        $phpCli = $this->resolvePhpCli();
         if (DIRECTORY_SEPARATOR === '\\') { // Windows
-            pclose(popen("start /B \"\" \"{$phpCli}\" \"{$scriptPath}\" > NUL 2>&1", "r"));
+            // Use wmic/start /B to detach worker completely without hanging Apache request
+            $command = "start \"HistoricalAttachmentWorker\" /B \"{$phpCli}\" \"{$scriptPath}\"";
+            pclose(popen($command, "r"));
         } else {
             exec("{$phpCli} {$scriptPath} > /dev/null 2>&1 &");
         }
@@ -350,9 +409,10 @@ class HistoricalAttachmentImporter
 
         // If worker process died while paused, restart it
         $scriptPath = realpath(__DIR__ . '/../bin/import-attachments-worker.php');
-        $phpCli = PHP_BINARY;
+        $phpCli = $this->resolvePhpCli();
         if (DIRECTORY_SEPARATOR === '\\') {
-            pclose(popen("start /B \"\" \"{$phpCli}\" \"{$scriptPath}\" > NUL 2>&1", "r"));
+            $command = "start \"HistoricalAttachmentWorker\" /B \"{$phpCli}\" \"{$scriptPath}\"";
+            pclose(popen($command, "r"));
         } else {
             exec("{$phpCli} {$scriptPath} > /dev/null 2>&1 &");
         }

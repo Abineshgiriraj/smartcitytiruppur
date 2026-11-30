@@ -6,6 +6,10 @@
  */
 declare(strict_types=1);
 
+// Disable execution time limit for long-running CLI worker
+set_time_limit(0);
+ini_set('memory_limit', '512M');
+
 // Prevent running via web server
 if (php_sapi_name() !== 'cli') {
     http_response_code(403);
@@ -42,61 +46,59 @@ $lastScanTime = 0;
 $scanInterval = 60; // 60 seconds
 
 while (true) {
-    // 1. Check worker state from DB
-    $stateStmt = $pdo->query("SELECT worker_status FROM historical_attachment_import_state WHERE id = 1");
-    $currentStatus = $stateStmt->fetchColumn() ?: 'idle';
+    try {
+        // 1. Check worker state from DB
+        $stateStmt = $pdo->query("SELECT worker_status FROM historical_attachment_import_state WHERE id = 1");
+        $currentStatus = $stateStmt->fetchColumn() ?: 'idle';
 
-    if ($currentStatus === 'stopped') {
-        echo "[Worker] Stop requested. Shutting down cleanly.\n";
-        break;
-    }
-
-    if ($currentStatus === 'paused') {
-        // Update heartbeat and sleep
-        $pdo->prepare("UPDATE historical_attachment_import_state SET last_heartbeat = NOW() WHERE id = 1")->execute();
-        sleep(5);
-        continue;
-    }
-
-    // Update heartbeat
-    $pdo->prepare("UPDATE historical_attachment_import_state SET last_heartbeat = NOW() WHERE id = 1")->execute();
-
-    // 2. Scan source folder every 60 seconds for newly copied files
-    $now = time();
-    if ($now - $lastScanTime >= $scanInterval) {
-        $detected = $importer->scanSourceFolder();
-        $lastScanTime = $now;
-        if ($detected > 0) {
-            echo "[Worker] Scanned folder: detected {$detected} new files.\n";
-        }
-    }
-
-    // 3. Fetch pending files in batches of 100
-    $pendingStmt = $pdo->query("SELECT * FROM historical_attachment_imports WHERE status = 'pending' ORDER BY id ASC LIMIT 100");
-    $pendingFiles = $pendingStmt->fetchAll(PDO::FETCH_ASSOC);
-
-    if (empty($pendingFiles)) {
-        // No pending files currently, wait 10 seconds before checking again
-        sleep(10);
-        continue;
-    }
-
-    // 4. Process batch
-    foreach ($pendingFiles as $fileRow) {
-        // Check if pause/stop was requested mid-batch
-        $checkStatus = $pdo->query("SELECT worker_status FROM historical_attachment_import_state WHERE id = 1")->fetchColumn();
-        if ($checkStatus !== 'running') {
+        if ($currentStatus === 'stopped') {
+            echo "[Worker] Stop requested. Shutting down cleanly.\n";
             break;
         }
 
-        $res = $importer->processFile($fileRow);
-        if ($res['status'] === 'attached') {
-            // Success
+        if ($currentStatus === 'paused') {
+            $pdo->prepare("UPDATE historical_attachment_import_state SET last_heartbeat = NOW() WHERE id = 1")->execute();
+            sleep(5);
+            continue;
         }
-    }
 
-    // Small yield
-    usleep(50000); // 50ms
+        // Update heartbeat
+        $pdo->prepare("UPDATE historical_attachment_import_state SET last_heartbeat = NOW() WHERE id = 1")->execute();
+
+        // 2. Scan source folder every 60 seconds for newly copied files
+        $now = time();
+        if ($now - $lastScanTime >= $scanInterval) {
+            $detected = $importer->scanSourceFolder();
+            $lastScanTime = $now;
+            if ($detected > 0) {
+                echo "[Worker] Scanned folder: detected {$detected} new files.\n";
+            }
+        }
+
+        // 3. Fetch pending files in batches of 100
+        $pendingStmt = $pdo->query("SELECT * FROM historical_attachment_imports WHERE status = 'pending' ORDER BY id ASC LIMIT 100");
+        $pendingFiles = $pendingStmt->fetchAll(PDO::FETCH_ASSOC);
+
+        if (empty($pendingFiles)) {
+            sleep(10);
+            continue;
+        }
+
+        // 4. Process batch
+        foreach ($pendingFiles as $fileRow) {
+            $checkStatus = $pdo->query("SELECT worker_status FROM historical_attachment_import_state WHERE id = 1")->fetchColumn();
+            if ($checkStatus !== 'running') {
+                break;
+            }
+
+            $importer->processFile($fileRow);
+        }
+
+        usleep(10000); // 10ms yield
+    } catch (Throwable $loopEx) {
+        echo "[Worker Error] " . $loopEx->getMessage() . "\n";
+        sleep(5);
+    }
 }
 
 // Cleanup on exit
