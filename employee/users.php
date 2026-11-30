@@ -168,16 +168,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 // -------------------------------------------------------------
 // Load Overview Data & Options (Strictly scoped to Verified Department Contacts)
+// Accurate count of unique active official officers and their unique active login accounts.
 // -------------------------------------------------------------
 $officerStats = db()->query("
     SELECT 
         COUNT(DISTINCT o.id) AS total_officers,
-        COALESCE(SUM(o.user_id IS NOT NULL), 0) AS linked_officers,
-        COALESCE(SUM(o.user_id IS NULL), 0) AS unlinked_officers
+        COUNT(DISTINCT CASE WHEN o.user_id IS NOT NULL AND u.is_active = 1 THEN o.id END) AS linked_officers,
+        COUNT(DISTINCT CASE WHEN o.user_id IS NULL OR u.id IS NULL OR u.is_active = 0 THEN o.id END) AS unlinked_officers
     FROM officers o 
     JOIN officer_department_map odm ON odm.officer_id = o.id
+    LEFT JOIN users u ON u.id = o.user_id
     WHERE o.is_active = 1
 ")->fetch(PDO::FETCH_ASSOC);
+
+require_once __DIR__ . '/../includes/HistoricalAttachmentImporter.php';
+$attachmentImporter = new HistoricalAttachmentImporter(db());
+$attachmentStats = $attachmentImporter->getStats();
 
 $totalUsersCount = (int)db()->query("SELECT COUNT(*) FROM users WHERE is_active = 1")->fetchColumn();
 
@@ -307,49 +313,99 @@ include __DIR__ . '/../includes/employee-header.php';
     </div>
 </div>
 
-<!-- 2. One-Click Bulk Provisioning Banner Card -->
+<!-- 2. Historical Attachment Import Panel (Temporary Admin-Only) -->
 <div class="card content-card border-0 shadow-sm mb-4" style="background: linear-gradient(135deg, #0e2a47 0%, #17426e 100%); color: #fff;">
     <div class="card-body p-4">
-        <div class="row align-items-center">
-            <div class="col-lg-8">
+        <div class="d-flex flex-column flex-lg-row align-items-lg-center justify-content-between gap-3 mb-3">
+            <div>
                 <div class="d-flex align-items-center gap-2 mb-2">
-                    <span class="badge bg-success px-2 py-1"><i class="bi bi-phone-fill me-1"></i>One-Click Bulk Provisioning</span>
-                    <span class="badge bg-light text-primary px-2 py-1">Email Optional &bull; Real Phone Numbers Only</span>
+                    <span class="badge bg-primary-subtle text-primary border border-primary px-2 py-1"><i class="bi bi-paperclip me-1"></i>Municipal Grievance Proofs</span>
+                    <span class="badge bg-warning text-dark px-2 py-1"><i class="bi bi-clock-history me-1"></i>Temporary Migration Tool</span>
+                    <span class="badge bg-light text-dark px-2 py-1">Auto-scan every 60s &bull; Resumable</span>
                 </div>
-                <h4 class="fw-bold mb-1 text-white">Create All Eligible Officer Logins</h4>
-                <p class="text-white-50 mb-3 small">
-                    Processes every eligible active officer in safe, resumable batches of 150. Skips missing, invalid, or duplicate phone numbers automatically without creating duplicate accounts or fake emails.
+                <h4 class="fw-bold mb-1 text-white">Historical Attachment Import</h4>
+                <p class="text-white-50 mb-0 small">
+                    Scanning source directory <code><?php echo e($attachmentImporter->getSourceDir()); ?></code>. Background worker verifies file identifiers against ICTS complaint records and safely attaches proofs.
                 </p>
-                <?php
-                    $totalOff = (int)$officerStats['total_officers'];
-                    $linkedOff = (int)$officerStats['linked_officers'];
-                    $pct = $totalOff > 0 ? round(($linkedOff / $totalOff) * 100, 1) : 0;
-                ?>
-                <div class="d-flex align-items-center gap-3">
-                    <div class="progress flex-grow-1" style="height: 10px; background: rgba(255,255,255,0.2);">
-                        <div class="progress-bar bg-success" id="provisionProgressBar" role="progressbar" style="width: <?php echo $pct; ?>%"></div>
-                    </div>
-                    <span class="small text-white fw-bold" id="provisionProgressLabel"><?php echo $pct; ?>% Linked</span>
+            </div>
+            <div class="d-flex flex-wrap gap-2 align-items-center justify-content-lg-end">
+                <?php if ($currentUser['role'] === 'Super Admin' || $currentUser['role'] === 'Admin'): ?>
+                    <button type="button" class="btn btn-success fw-bold shadow-sm" id="btnStartAttachmentImport" onclick="attachmentImportAction('start_worker')">
+                        <i class="bi bi-play-fill me-1"></i> Start Automatic Import
+                    </button>
+                    <button type="button" class="btn btn-warning fw-bold text-dark shadow-sm" id="btnPauseAttachmentImport" onclick="attachmentImportAction('pause_worker')">
+                        <i class="bi bi-pause-fill me-1"></i> Pause
+                    </button>
+                    <button type="button" class="btn btn-info fw-bold text-dark shadow-sm" id="btnResumeAttachmentImport" onclick="attachmentImportAction('resume_worker')">
+                        <i class="bi bi-play-circle me-1"></i> Resume
+                    </button>
+                    <button type="button" class="btn btn-outline-light" id="btnRefreshAttachmentStatus" onclick="refreshAttachmentStats(true)">
+                        <i class="bi bi-arrow-clockwise me-1"></i> Refresh Status
+                    </button>
+                    <a href="historical-attachment-report.php" class="btn btn-outline-light">
+                        <i class="bi bi-file-earmark-text me-1"></i> View Import Report
+                    </a>
+                <?php endif; ?>
+            </div>
+        </div>
+
+        <!-- Metric Grid -->
+        <div class="row g-2 mb-3 text-dark">
+            <div class="col-6 col-md-4 col-xl-2">
+                <div class="p-2 rounded bg-white shadow-sm text-center">
+                    <div class="text-muted small">Total Files Detected</div>
+                    <div class="fs-5 fw-bold text-dark" id="statTotalDetected"><?php echo number_format((int)$attachmentStats['total_detected']); ?></div>
                 </div>
             </div>
-            <div class="col-lg-4 text-lg-end mt-4 mt-lg-0">
-                <?php if ($isSuperAdmin): ?>
-                    <button class="btn btn-warning btn-lg fw-bold shadow px-4 py-3 text-dark" id="btnStartBulkProvision" onclick="openBulkProvisionModal()">
-                        <i class="bi bi-lightning-charge-fill me-1"></i> Create All Eligible Officer Logins
-                    </button>
-                    <div class="mt-2 d-flex flex-wrap gap-2 justify-content-lg-end">
-                        <button class="btn btn-sm btn-outline-light" onclick="openPhoneAuditModal()">
-                            <i class="bi bi-shield-check me-1"></i> Phone Number Audit
-                        </button>
-                        <button class="btn btn-sm btn-outline-light" onclick="openSkippedReportModal()">
-                            <i class="bi bi-file-earmark-text me-1"></i> View Unprovisioned Report
-                        </button>
+            <div class="col-6 col-md-4 col-xl-2">
+                <div class="p-2 rounded bg-white shadow-sm text-center border-bottom border-3 border-success">
+                    <div class="text-muted small">Successfully Attached</div>
+                    <div class="fs-5 fw-bold text-success" id="statAttached"><?php echo number_format((int)$attachmentStats['successfully_attached']); ?></div>
+                </div>
+            </div>
+            <div class="col-6 col-md-4 col-xl-2">
+                <div class="p-2 rounded bg-white shadow-sm text-center border-bottom border-3 border-warning">
+                    <div class="text-muted small">Pending / Incomplete</div>
+                    <div class="fs-5 fw-bold text-warning" id="statPending"><?php echo number_format((int)$attachmentStats['pending_incomplete']); ?></div>
+                </div>
+            </div>
+            <div class="col-6 col-md-4 col-xl-2">
+                <div class="p-2 rounded bg-white shadow-sm text-center border-bottom border-3 border-info">
+                    <div class="text-muted small">Duplicate Files</div>
+                    <div class="fs-5 fw-bold text-info" id="statDuplicate"><?php echo number_format((int)$attachmentStats['duplicate_files']); ?></div>
+                </div>
+            </div>
+            <div class="col-6 col-md-4 col-xl-2">
+                <div class="p-2 rounded bg-white shadow-sm text-center border-bottom border-3 border-danger">
+                    <div class="text-muted small">Unmatched / Corrupt</div>
+                    <div class="fs-5 fw-bold text-danger" id="statUnmatched"><?php echo number_format((int)$attachmentStats['unmatched_files']); ?></div>
+                </div>
+            </div>
+            <div class="col-6 col-md-4 col-xl-2">
+                <div class="p-2 rounded bg-white shadow-sm text-center border-bottom border-3 border-primary">
+                    <div class="text-muted small">Worker State</div>
+                    <div class="fs-6 fw-bold text-primary text-uppercase" id="statWorkerState">
+                        <span class="spinner-grow spinner-grow-sm text-primary me-1" id="workerSpinner" style="display: <?php echo $attachmentStats['worker_status'] === 'running' ? 'inline-block' : 'none'; ?>"></span>
+                        <span id="statWorkerStateText"><?php echo e($attachmentStats['worker_status']); ?></span>
                     </div>
-                <?php else: ?>
-                    <div class="alert alert-secondary py-2 px-3 small mb-0 text-start text-dark bg-white">
-                        <i class="bi bi-shield-lock-fill text-warning me-1"></i> <strong>Super Admin Only:</strong> One-click bulk provisioning is restricted to Super Administrators.
-                    </div>
-                <?php endif; ?>
+                </div>
+            </div>
+        </div>
+
+        <!-- Live Progress Bar & Status Info -->
+        <div class="d-flex align-items-center gap-3 mb-2">
+            <div class="progress flex-grow-1" style="height: 12px; background: rgba(255,255,255,0.2);">
+                <div class="progress-bar bg-success progress-bar-striped progress-bar-animated" id="attachmentProgressBar" role="progressbar" style="width: <?php echo $attachmentStats['percentage']; ?>%"></div>
+            </div>
+            <span class="small text-white fw-bold" id="attachmentProgressLabel"><?php echo $attachmentStats['percentage']; ?>% Complete</span>
+        </div>
+
+        <div class="d-flex flex-wrap justify-content-between align-items-center text-white-50 small mt-1">
+            <div>
+                <i class="bi bi-activity me-1"></i> <strong>Current Status:</strong> <span id="attachmentStatusDesc" class="text-white"><?php echo $attachmentStats['worker_status'] === 'running' ? 'Worker running in background, scanning and linking attachments.' : ($attachmentStats['worker_status'] === 'paused' ? 'Worker paused.' : 'Worker idle. Ready to import.'); ?></span>
+            </div>
+            <div>
+                <i class="bi bi-clock me-1"></i> Last updated: <span id="attachmentLastUpdated" class="text-white"><?php echo $attachmentStats['updated_at'] ? date('h:i:s A, d M Y', strtotime($attachmentStats['updated_at'])) : 'Never'; ?></span>
             </div>
         </div>
     </div>
@@ -1197,6 +1253,102 @@ function escapeHtml(str) {
         .replace(/"/g, '&quot;')
         .replace(/'/g, '&#039;');
 }
+
+// -------------------------------------------------------------
+// Historical Attachment Importer Client-Side Logic
+// -------------------------------------------------------------
+let attachmentPollTimer = null;
+
+async function attachmentImportAction(action) {
+    const csrfToken = '<?php echo csrf_token(); ?>';
+    const formData = new FormData();
+    formData.append('action', action);
+    formData.append('csrf_token', csrfToken);
+
+    try {
+        const resp = await fetch('ajax/attachment-import-actions.php', {
+            method: 'POST',
+            body: formData
+        });
+        const res = await resp.json();
+        if (res.ok) {
+            updateAttachmentUI(res.data);
+            if (action === 'start_worker' || action === 'resume_worker') {
+                startAttachmentPolling();
+            }
+        } else {
+            alert(res.message || 'Operation failed');
+        }
+    } catch (e) {
+        console.error('Error invoking attachment action:', e);
+    }
+}
+
+async function refreshAttachmentStats(showIndicator = false) {
+    try {
+        const resp = await fetch('ajax/attachment-import-actions.php?action=get_stats');
+        const res = await resp.json();
+        if (res.ok && res.data) {
+            updateAttachmentUI(res.data);
+        }
+    } catch (e) {
+        console.error('Error fetching attachment stats:', e);
+    }
+}
+
+function updateAttachmentUI(data) {
+    if (!data) return;
+    document.getElementById('statTotalDetected').textContent = Number(data.total_detected || 0).toLocaleString();
+    document.getElementById('statAttached').textContent = Number(data.successfully_attached || 0).toLocaleString();
+    document.getElementById('statPending').textContent = Number(data.pending_incomplete || 0).toLocaleString();
+    document.getElementById('statDuplicate').textContent = Number(data.duplicate_files || 0).toLocaleString();
+    document.getElementById('statUnmatched').textContent = Number(data.unmatched_files || 0).toLocaleString();
+    
+    const workerText = document.getElementById('statWorkerStateText');
+    const workerSpinner = document.getElementById('workerSpinner');
+    const statusDesc = document.getElementById('attachmentStatusDesc');
+    const progressBar = document.getElementById('attachmentProgressBar');
+    const progressLabel = document.getElementById('attachmentProgressLabel');
+
+    if (workerText) workerText.textContent = data.worker_status || 'idle';
+    if (workerSpinner) workerSpinner.style.display = (data.worker_status === 'running') ? 'inline-block' : 'none';
+
+    if (progressBar && progressLabel) {
+        const pct = data.percentage || 0;
+        progressBar.style.width = pct + '%';
+        progressLabel.textContent = pct + '% Complete';
+    }
+
+    if (statusDesc) {
+        if (data.worker_status === 'running') {
+            statusDesc.textContent = 'Worker running in background, scanning and linking attachments.';
+        } else if (data.worker_status === 'paused') {
+            statusDesc.textContent = 'Worker paused. Pending files preserved.';
+        } else {
+            statusDesc.textContent = 'Worker idle. Ready to import.';
+        }
+    }
+
+    const lastUp = document.getElementById('attachmentLastUpdated');
+    if (lastUp && data.updated_at) {
+        lastUp.textContent = new Date(data.updated_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    }
+}
+
+function startAttachmentPolling() {
+    if (attachmentPollTimer) clearInterval(attachmentPollTimer);
+    attachmentPollTimer = setInterval(() => {
+        refreshAttachmentStats();
+    }, 5000); // Poll every 5s while active
+}
+
+// Auto-start polling if worker is already running
+document.addEventListener('DOMContentLoaded', () => {
+    const currentState = '<?php echo $attachmentStats['worker_status']; ?>';
+    if (currentState === 'running') {
+        startAttachmentPolling();
+    }
+});
 </script>
 
 <?php include __DIR__ . '/../includes/employee-footer.php'; ?>
