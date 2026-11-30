@@ -5,8 +5,8 @@
             accept=".jpg,.jpeg,.png,.gif,.webp,.pdf,.doc,.docx,.xls,.xlsx,.mp4">
         <div class="form-text">Photos, PDF, Word, Excel or MP4. Up to <?= (int)MAX_ATTACHMENTS ?> files, <?= round(MAX_UPLOAD_BYTES/1048576,1) ?> MB each, subject to server upload limits. Choose files or drop them onto the file input.</div>
         <div id="evidence-selection" class="mt-2" aria-live="polite"></div>
-        <div class="form-check mt-2"><input class="form-check-input" type="checkbox" name="publish_evidence" value="1" id="publish-evidence"><label class="form-check-label" for="publish-evidence">Allow citizens to view these files</label></div>
-        <div class="form-text">Only select this for non-confidential evidence. The associated remark must also be public.</div>
+        
+        <div class="form-text mt-2"><i class="bi bi-info-circle me-1" aria-hidden="true"></i>Remarks and supporting files will appear on public complaint tracking. Do not include confidential information, private contact details or personal documents.</div>
     </div>
 </div>
 <script>

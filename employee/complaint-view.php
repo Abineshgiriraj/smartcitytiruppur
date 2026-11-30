@@ -178,8 +178,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             )->execute([$complaintId,$old,$newStatus,$remarks,(int)$user['id']]);
             $historyId=(int)$pdo->lastInsertId();
             citizen_record_responsibility($pdo,$historyId,(int)$user['id'],$officerPortalId);
-            citizen_remark_record_visibility($pdo,$historyId,(int)$user['id'],($_POST['publish_remark'] ?? '')==='1');
-            complaint_evidence_save($pdo,$evidence,$complaintId,$historyId,(int)$user['id'],$officerPortalId,($_POST['publish_evidence']??'')==='1' && ($_POST['publish_remark']??'')==='1',$evidenceWritten);
+            citizen_remark_record_visibility($pdo,$historyId,(int)$user['id'],true);
+            complaint_evidence_save($pdo,$evidence,$complaintId,$historyId,(int)$user['id'],$officerPortalId,true,$evidenceWritten);
             $pdo->commit();
             $evidenceCommitted=true;
             audit_log((int)$user['id'],'officer_update_complaint','complaint',$complaintId,
@@ -319,9 +319,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $historyId=(int)$pdo->lastInsertId();
         citizen_record_responsibility($pdo,$historyId,(int)$user['id'],$officerId);
         if ($remarks !== '') {
-            citizen_remark_record_visibility($pdo,$historyId,(int)$user['id'],($_POST['publish_remark'] ?? '')==='1');
+            citizen_remark_record_visibility($pdo,$historyId,(int)$user['id'],true);
         }
-        complaint_evidence_save($pdo,$evidence,$complaintId,$historyId,(int)$user['id'],$officerId,($_POST['publish_evidence']??'')==='1' && ($_POST['publish_remark']??'')==='1',$evidenceWritten);
+        complaint_evidence_save($pdo,$evidence,$complaintId,$historyId,(int)$user['id'],$officerId,true,$evidenceWritten);
         $pdo->commit();
         $evidenceCommitted=true;
         audit_log((int)$user['id'], 'complaint_updated', 'complaint', $complaintId, ['old_status' => $oldStatus, 'new_status' => $newStatus]);
@@ -438,7 +438,7 @@ include __DIR__ . '/../includes/complaint-detail-layout.php';
                 <label class="form-label fw-bold" for="officer-remarks">Remarks</label>
                 <textarea class="form-control" id="officer-remarks" name="remarks" rows="3" minlength="5"
                   placeholder="Explain the work performed (at least 5 characters)" required></textarea>
-                 <div class="form-check mt-2"><input class="form-check-input" type="checkbox" id="officer-publish-remark" name="publish_remark" value="1" checked><label class="form-check-label" for="officer-publish-remark">Show this remark on public complaint tracking</label></div><div class="form-text">Do not publish confidential information. Uncheck for internal notes.</div>
+                 
               </div>
               <?php include __DIR__ . '/../includes/complaint-evidence-form.php'; ?>
               <div class="col-12 d-flex justify-content-end">
@@ -453,7 +453,7 @@ include __DIR__ . '/../includes/complaint-detail-layout.php';
                 <?php echo csrf_field(); ?><input type="hidden" name="id" value="<?php echo $complaintId; ?>">
                 <div class="col-md-4"><label class="form-label">Assigned Officer</label><select class="form-select" name="assigned_officer_id"><option value="">Unassigned</option><?php foreach ($officers as $officer): ?><option value="<?php echo (int)$officer['id']; ?>" <?php echo (int)$complaint['assigned_officer_id'] === (int)$officer['id'] ? 'selected' : ''; ?>><?php echo e($officer['officer_name']); ?></option><?php endforeach; ?></select></div>
                 <div class="col-md-3"><label class="form-label">Status</label><select class="form-select" name="status"><?php foreach (complaint_statuses() as $statusItem): ?><option <?php echo $complaint['status'] === $statusItem ? 'selected' : ''; ?>><?php echo e($statusItem); ?></option><?php endforeach; ?></select></div>
-                <div class="col-md-3"><label class="form-label">Remarks</label><input class="form-control" name="remarks"><div class="form-check mt-2"><input class="form-check-input" type="checkbox" id="staff-publish-remark" name="publish_remark" value="1" checked><label class="form-check-label" for="staff-publish-remark">Show to citizens (no confidential details)</label></div></div>
+                <div class="col-md-3"><label class="form-label">Remarks</label><input class="form-control" name="remarks"></div>
                 <?php include __DIR__ . '/../includes/complaint-evidence-form.php'; ?>
                 <div class="col-12 d-flex justify-content-end"><button class="btn btn-primary w-100" type="submit">Save Update</button></div>
             </form>
