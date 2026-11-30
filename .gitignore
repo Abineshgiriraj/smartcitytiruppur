@@ -12,3 +12,7 @@ node_modules/
 *.log
 *.pem
 *.key
+database/backups/
+scratch/
+test-reports/
+testsmartcitytiruppur
