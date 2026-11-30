@@ -58,6 +58,10 @@ jobs:
           php -l employee/routing-analysis.php
           php -l employee/escalation-audit.php
           php -l includes/complaint-detail-layout.php
+          php -l includes/complaint-evidence.php
+          php -l includes/complaint-evidence-form.php
+          php -l includes/complaint-evidence-display.php
+          php -l download-attachment.php
           php -l includes/citizen-remarks.php
           php -l includes/citizen-contact-sharing.php
           php -l tools/record_public_contact_consent.php
@@ -94,6 +98,8 @@ jobs:
         run: php tests/test_complaint_management_layout.php
       - name: Verify shared header preserves report state (no database)
         run: php tests/test_employee_header_scope.php
+      - name: Verify officer evidence validation (no database)
+        run: php tests/test_complaint_evidence.php
       - name: Verify responsible officer attribution (no database)
         run: php tests/test_responsible_officer.php
       - name: Verify complaint journey rules (no database)

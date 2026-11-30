@@ -133,6 +133,7 @@ $detailFileSize = static function ($bytes): string {
                 <div class="scd-event-top"><strong><?php echo e($detailDash($item['new_status']??null)); ?></strong><time datetime="<?php echo e($item['changed_at']??''); ?>"><?php echo e($detailDate($item['changed_at']??null)); ?></time></div>
                 <?php if ($actorLabel!==''): ?><span class="scd-event-actor"><i class="bi bi-person-circle" aria-hidden="true"></i><?= e($actorLabel) ?> · Responsible officer</span><?php endif; ?>
                 <?php if (trim((string)($item['remarks']??''))!==''): ?><p class="scd-event-remarks"><?= nl2br(e($item['remarks'])) ?></p><?php endif; ?>
+                <?php include __DIR__.'/complaint-evidence-display.php'; ?>
               </li>
             <?php endforeach; ?>
           </ol>
@@ -170,7 +171,7 @@ $detailFileSize = static function ($bytes): string {
       <?php endif; ?>
 
       <section class="scd-panel" aria-labelledby="scd-attachments-title">
-        <div class="scd-section-title"><span class="scd-section-icon"><i class="bi bi-paperclip"></i></span><div><small>SUPPORTING EVIDENCE</small><h2 id="scd-attachments-title">Attachments</h2></div>
+        <div class="scd-section-title"><span class="scd-section-icon"><i class="bi bi-paperclip"></i></span><div><small>SUPPORTING EVIDENCE</small><h2 id="scd-attachments-title">Citizen &amp; Historical Attachments</h2></div>
           <span class="scd-count"><?php echo count($attachments); ?> file<?php echo count($attachments)===1?'':'s'; ?></span>
         </div>
         <?php if (!$attachments): ?>

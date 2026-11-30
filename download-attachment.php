@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__ . '/includes/bootstrap.php';
+require_once __DIR__ . '/includes/complaint-evidence.php';
 
 $attachmentId = (int)($_GET['id'] ?? 0);
 
@@ -19,7 +20,7 @@ $stmt = db()->prepare(
 $stmt->execute([$attachmentId]);
 $attachment = $stmt->fetch();
 
-if (!$attachment) {
+if (!$attachment || !complaint_evidence_access(db(),$attachment)['public']) {
     http_response_code(404);
     exit('Attachment not found.');
 }
@@ -27,15 +28,18 @@ if (!$attachment) {
 $path = realpath(__DIR__ . '/' . $attachment['file_path']);
 $storageRoot = realpath(__DIR__ . '/storage/uploads/complaints');
 
-if (!$path || !$storageRoot || !str_starts_with($path, $storageRoot) || !is_file($path)) {
+if (!$path || !$storageRoot || !str_starts_with($path, rtrim($storageRoot, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR) || !is_file($path)) {
     http_response_code(404);
     exit('Attachment file not found.');
 }
 
 $disposition = (isset($_GET['view']) && $_GET['view'] === 'inline' && str_starts_with((string)$attachment['mime_type'], 'image/')) ? 'inline' : 'attachment';
 
+header('X-Content-Type-Options: nosniff');
+header('Cache-Control: private, no-store');
 header('Content-Type: ' . $attachment['mime_type']);
 header('Content-Length: ' . filesize($path));
-header('Content-Disposition: ' . $disposition . '; filename="' . basename($attachment['original_name']) . '"');
+$safeName=preg_replace('/[^a-zA-Z0-9._-]/','_',basename((string)$attachment['original_name']));
+header('Content-Disposition: ' . $disposition . '; filename="' . $safeName . '"; filename*=UTF-8\'\''.rawurlencode((string)$attachment['original_name']));
 readfile($path);
 exit;

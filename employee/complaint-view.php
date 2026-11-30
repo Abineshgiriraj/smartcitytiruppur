@@ -5,6 +5,7 @@ require_once __DIR__ . '/../includes/complaint-journey.php';
 require_once __DIR__ . '/../includes/citizen-remarks.php';
 require_once __DIR__ . '/../includes/officer-authority.php';
 require_once __DIR__ . '/../includes/complaint-officer-access.php';
+require_once __DIR__ . '/../includes/complaint-evidence.php';
 
 $user = require_login();
 $isOfficerPortal = in_array($user['role'], ['Field Officer','Officer'], true);
@@ -99,6 +100,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     verify_csrf();
+    $evidenceWritten=[];
+    $evidenceCommitted=false;
     if (($_POST['action'] ?? '') === 'review_remark_visibility') {
         if (!$canReviewRemarks) { http_response_code(403); exit('Remark review requires administrator access.'); }
         $pdo = db();
@@ -133,6 +136,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if(mb_strlen($remarks)<5) {
                 throw new RuntimeException('Please enter at least five characters explaining the action taken.');
             }
+            $evidence=complaint_evidence_validate($_FILES['supporting_evidence']??null);
             $pdo->beginTransaction();
             $lock=$pdo->prepare(
                 'SELECT assigned_officer_id,status,is_deleted,resolved_at,closed_at FROM complaints
@@ -175,12 +179,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $historyId=(int)$pdo->lastInsertId();
             citizen_record_responsibility($pdo,$historyId,(int)$user['id'],$officerPortalId);
             citizen_remark_record_visibility($pdo,$historyId,(int)$user['id'],($_POST['publish_remark'] ?? '')==='1');
+            complaint_evidence_save($pdo,$evidence,$complaintId,$historyId,(int)$user['id'],$officerPortalId,($_POST['publish_evidence']??'')==='1' && ($_POST['publish_remark']??'')==='1',$evidenceWritten);
             $pdo->commit();
+            $evidenceCommitted=true;
             audit_log((int)$user['id'],'officer_update_complaint','complaint',$complaintId,
                 ['old_status'=>$old,'new_status'=>$newStatus]);
             flash('success','Complaint status updated to '.$newStatus.'.');
         } catch(Throwable $exception) {
             if($pdo->inTransaction())$pdo->rollBack();
+            if (!$evidenceCommitted) complaint_evidence_cleanup($evidenceWritten);
             flash('danger',APP_ENV==='local'?$exception->getMessage():'Unable to update complaint.');
         }
         redirect('employee/complaint-view.php?id='.$complaintId);
@@ -256,6 +263,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $pdo = db();
 
     try {
+        $evidence=complaint_evidence_validate($_FILES['supporting_evidence']??null);
+        if ($evidence && trim($remarks)==='') throw new RuntimeException('Enter remarks explaining the supporting evidence.');
         $pdo->beginTransaction();
         // Lock the current record, not stale values from the earlier page load.
         $lock=$pdo->prepare('SELECT * FROM complaints WHERE id=? AND is_deleted=0 FOR UPDATE');
@@ -312,12 +321,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($remarks !== '') {
             citizen_remark_record_visibility($pdo,$historyId,(int)$user['id'],($_POST['publish_remark'] ?? '')==='1');
         }
+        complaint_evidence_save($pdo,$evidence,$complaintId,$historyId,(int)$user['id'],$officerId,($_POST['publish_evidence']??'')==='1' && ($_POST['publish_remark']??'')==='1',$evidenceWritten);
         $pdo->commit();
+        $evidenceCommitted=true;
         audit_log((int)$user['id'], 'complaint_updated', 'complaint', $complaintId, ['old_status' => $oldStatus, 'new_status' => $newStatus]);
         flash('success', 'Complaint updated successfully.');
         redirect('employee/complaint-view.php?id=' . $complaintId);
     } catch (Throwable $exception) {
         if ($pdo->inTransaction()) $pdo->rollBack();
+        if (!$evidenceCommitted) complaint_evidence_cleanup($evidenceWritten);
         flash('danger', APP_ENV === 'local' ? $exception->getMessage() : 'Unable to update complaint.');
         redirect('employee/complaint-view.php?id=' . $complaintId);
     }
@@ -383,9 +395,9 @@ $historyStmt = db()->prepare(
 $historyStmt->execute([$complaintId]);
 $history = $historyStmt->fetchAll();
 
-$attachmentStmt = db()->prepare('SELECT id, original_name, mime_type, file_size FROM complaint_attachments WHERE complaint_id = ? ORDER BY id');
+$attachmentStmt = db()->prepare('SELECT id, complaint_id, file_path, original_name, mime_type, file_size FROM complaint_attachments WHERE complaint_id = ? ORDER BY id');
 $attachmentStmt->execute([$complaintId]);
-$attachments = $attachmentStmt->fetchAll();
+[$attachments,$detailEvidenceByHistory] = complaint_evidence_split(db(),$attachmentStmt->fetchAll(),true);
 
 include __DIR__ . '/../includes/employee-header.php';
 ?>
@@ -406,7 +418,7 @@ include __DIR__ . '/../includes/complaint-detail-layout.php';
           <?php if(in_array($complaint['status'], ['Closed','Rejected'], true)): ?>
             <div class="alert alert-info small">This case is completed. You may reopen it with remarks. The original PDF deadline is retained.</div>
           <?php endif; ?>
-            <form method="post" class="row g-3">
+            <form method="post" enctype="multipart/form-data" class="row g-3">
               <?php echo csrf_field(); ?>
               <input type="hidden" name="id" value="<?php echo $complaintId; ?>">
               <input type="hidden" name="action" value="officer_status_update">
@@ -428,7 +440,8 @@ include __DIR__ . '/../includes/complaint-detail-layout.php';
                   placeholder="Explain the work performed (at least 5 characters)" required></textarea>
                  <div class="form-check mt-2"><input class="form-check-input" type="checkbox" id="officer-publish-remark" name="publish_remark" value="1" checked><label class="form-check-label" for="officer-publish-remark">Show this remark on public complaint tracking</label></div><div class="form-text">Do not publish confidential information. Uncheck for internal notes.</div>
               </div>
-              <div class="col-md-2 d-flex align-items-end">
+              <?php include __DIR__ . '/../includes/complaint-evidence-form.php'; ?>
+              <div class="col-12 d-flex justify-content-end">
                 <button type="submit" class="btn btn-primary w-100">Save Update</button>
               </div>
             </form>
@@ -436,12 +449,13 @@ include __DIR__ . '/../includes/complaint-detail-layout.php';
             <h2>Update Complaint</h2>
             <div class="alert alert-warning small">New officer assignments require valid department/category/ward maps and the exact PDF stage role.
               Existing assignments may remain unchanged for status-only updates. No approval is generated automatically.</div>
-            <form method="post" class="row g-3">
+            <form method="post" enctype="multipart/form-data" class="row g-3">
                 <?php echo csrf_field(); ?><input type="hidden" name="id" value="<?php echo $complaintId; ?>">
                 <div class="col-md-4"><label class="form-label">Assigned Officer</label><select class="form-select" name="assigned_officer_id"><option value="">Unassigned</option><?php foreach ($officers as $officer): ?><option value="<?php echo (int)$officer['id']; ?>" <?php echo (int)$complaint['assigned_officer_id'] === (int)$officer['id'] ? 'selected' : ''; ?>><?php echo e($officer['officer_name']); ?></option><?php endforeach; ?></select></div>
                 <div class="col-md-3"><label class="form-label">Status</label><select class="form-select" name="status"><?php foreach (complaint_statuses() as $statusItem): ?><option <?php echo $complaint['status'] === $statusItem ? 'selected' : ''; ?>><?php echo e($statusItem); ?></option><?php endforeach; ?></select></div>
                 <div class="col-md-3"><label class="form-label">Remarks</label><input class="form-control" name="remarks"><div class="form-check mt-2"><input class="form-check-input" type="checkbox" id="staff-publish-remark" name="publish_remark" value="1" checked><label class="form-check-label" for="staff-publish-remark">Show to citizens (no confidential details)</label></div></div>
-                <div class="col-md-2 d-flex align-items-end"><button class="btn btn-primary w-100" type="submit">Save Update</button></div>
+                <?php include __DIR__ . '/../includes/complaint-evidence-form.php'; ?>
+                <div class="col-12 d-flex justify-content-end"><button class="btn btn-primary w-100" type="submit">Save Update</button></div>
             </form>
         <?php else: ?><div class="alert alert-info mb-0">This account has read-only access.</div><?php endif; ?>
     </div>

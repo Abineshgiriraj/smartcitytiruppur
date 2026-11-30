@@ -57,7 +57,7 @@ function citizen_status_event(array $row): array
     if ($text==='' && ($row['visibility']??'')!=='citizen_remark_private' && $raw==='Status updated in ICTS system.') $text=$raw;
     if ($text==='' && ($row['visibility']??'')!=='citizen_remark_private' && $raw==='Complaint registered through the public website.') $text=$raw;
     if ($text==='') $text=$status==='Updated'?'Complaint status updated.':'Complaint status recorded as '.$status.'.';
-    return ['new_status'=>$status,'changed_at'=>$row['changed_at'],'remarks'=>$text,
+    return ['id'=>(int)($row['id']??0),'new_status'=>$status,'changed_at'=>$row['changed_at'],'remarks'=>$text,
         'event_label'=>$published&&$raw!==''?'Municipal staff update':'Recorded status update',
         'officer_name'=>(string)($row['responsible_name']??''),
         'designation'=>(string)($row['responsible_designation']??''),

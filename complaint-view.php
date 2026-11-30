@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__ . '/includes/bootstrap.php';
+require_once __DIR__ . '/includes/complaint-evidence.php';
 require_once __DIR__ . '/includes/complaint-journey.php';
 require_once __DIR__ . '/includes/citizen-contact-sharing.php';
 require_once __DIR__ . '/includes/citizen-remarks.php';
@@ -147,9 +148,9 @@ $detailCanManageContact=citizen_contact_can_manage($pdo,$complaint);
 $detailJourney=complaint_journey($pdo,$complaint,false);
 header('Cache-Control: no-store, private');
 
-$attachmentStmt = $pdo->prepare('SELECT id, original_name, mime_type, file_size FROM complaint_attachments WHERE complaint_id = ? ORDER BY id');
+$attachmentStmt = $pdo->prepare('SELECT id, complaint_id, file_path, original_name, mime_type, file_size FROM complaint_attachments WHERE complaint_id = ? ORDER BY id');
 $attachmentStmt->execute([$complaint['id']]);
-$attachments = $attachmentStmt->fetchAll();
+[$attachments,$detailEvidenceByHistory] = complaint_evidence_split($pdo,$attachmentStmt->fetchAll(),false);
 
 $feedbackStmt = $pdo->prepare('SELECT rating, feedback_text FROM feedback WHERE complaint_id = ? LIMIT 1');
 $feedbackStmt->execute([$complaint['id']]);
