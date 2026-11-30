@@ -360,6 +360,53 @@ class HistoricalAttachmentImporter
     }
 
     /**
+     * Clear stale lock file if the process holding it is no longer alive
+     */
+    private function cleanStaleLock(): void
+    {
+        $lockFile = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'smartcity_attachment_import.lock';
+        if (!file_exists($lockFile)) {
+            return;
+        }
+
+        $pid = (int)@file_get_contents($lockFile);
+        $isRunning = false;
+        if ($pid > 0 && DIRECTORY_SEPARATOR === '\\') {
+            $check = @shell_exec("tasklist /FI \"PID eq {$pid}\" 2>&1");
+            if ($check && strpos($check, (string)$pid) !== false) {
+                $isRunning = true;
+            }
+        } elseif ($pid > 0) {
+            $isRunning = file_exists("/proc/{$pid}");
+        }
+
+        if (!$isRunning) {
+            @unlink($lockFile);
+        }
+    }
+
+    /**
+     * Spawn background worker process detached
+     */
+    private function spawnWorkerProcess(): void
+    {
+        $this->cleanStaleLock();
+        $scriptPath = realpath(__DIR__ . '/../bin/import-attachments-worker.php');
+        if (!$scriptPath) {
+            return;
+        }
+
+        $phpCli = $this->resolvePhpCli();
+        if (DIRECTORY_SEPARATOR === '\\') { // Windows
+            // Launch detached via cmd.exe /c start /B
+            $cmd = "cmd /c start /B \"\" \"{$phpCli}\" \"{$scriptPath}\"";
+            pclose(popen($cmd, "r"));
+        } else {
+            exec("{$phpCli} {$scriptPath} > /dev/null 2>&1 &");
+        }
+    }
+
+    /**
      * Start worker in the background (CLI process)
      */
     public function startWorker(): array
@@ -373,19 +420,7 @@ class HistoricalAttachmentImporter
         $this->pdo->prepare("UPDATE historical_attachment_import_state SET worker_status = 'running', last_heartbeat = NOW(), updated_at = NOW() WHERE id = 1")->execute();
 
         // Launch background PHP CLI process
-        $scriptPath = realpath(__DIR__ . '/../bin/import-attachments-worker.php');
-        if (!$scriptPath) {
-            return ['ok' => false, 'message' => 'Worker script not found at bin/import-attachments-worker.php'];
-        }
-
-        $phpCli = $this->resolvePhpCli();
-        if (DIRECTORY_SEPARATOR === '\\') { // Windows
-            // Use wmic/start /B to detach worker completely without hanging Apache request
-            $command = "start \"HistoricalAttachmentWorker\" /B \"{$phpCli}\" \"{$scriptPath}\"";
-            pclose(popen($command, "r"));
-        } else {
-            exec("{$phpCli} {$scriptPath} > /dev/null 2>&1 &");
-        }
+        $this->spawnWorkerProcess();
 
         return ['ok' => true, 'message' => 'Automatic attachment import worker started.'];
     }
@@ -404,18 +439,10 @@ class HistoricalAttachmentImporter
      */
     public function resumeWorker(): array
     {
-        $state = $this->getStats();
         $this->pdo->prepare("UPDATE historical_attachment_import_state SET worker_status = 'running', last_heartbeat = NOW(), updated_at = NOW() WHERE id = 1")->execute();
 
         // If worker process died while paused, restart it
-        $scriptPath = realpath(__DIR__ . '/../bin/import-attachments-worker.php');
-        $phpCli = $this->resolvePhpCli();
-        if (DIRECTORY_SEPARATOR === '\\') {
-            $command = "start \"HistoricalAttachmentWorker\" /B \"{$phpCli}\" \"{$scriptPath}\"";
-            pclose(popen($command, "r"));
-        } else {
-            exec("{$phpCli} {$scriptPath} > /dev/null 2>&1 &");
-        }
+        $this->spawnWorkerProcess();
 
         return ['ok' => true, 'message' => 'Attachment import resumed.'];
     }
