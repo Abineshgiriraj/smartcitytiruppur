@@ -11,6 +11,111 @@ $errors = [];
 $isSuperAdmin = ($currentUser['role'] === 'Super Admin');
 $emailOptionalReady = user_email_nullable(db());
 
+/**
+ * Validate and normalize user account payload for create and edit flows.
+ */
+function validate_user_account_input(PDO $pdo, array $post, bool $isEdit, int $excludeUserId, bool $isSuperAdmin): array
+{
+    $name = trim((string)($post['full_name'] ?? ''));
+    $rawEmail = strtolower(trim((string)($post['email'] ?? '')));
+    $mobile = normalize_mobile((string)($post['mobile_no'] ?? ''));
+    $password = (string)($post['password'] ?? '');
+    $role = trim((string)($post['role'] ?? ''));
+    $departmentId = (int)($post['department_id'] ?? 0);
+    $zoneId = (int)($post['zone_id'] ?? 0);
+    $wardId = (int)($post['ward_id'] ?? 0);
+    $officerId = (int)($post['officer_id'] ?? 0);
+
+    $roles = known_user_roles();
+    $isOfficerRole = in_array($role, ['Field Officer', 'Officer'], true);
+
+    if ($name === '') {
+        throw new RuntimeException('Full Name is required.');
+    }
+    if (!in_array($role, $roles, true)) {
+        throw new RuntimeException('Please select a valid user role.');
+    }
+    if ($role === 'Super Admin' && !$isSuperAdmin) {
+        throw new RuntimeException('Only a Super Administrator can assign the Super Admin role.');
+    }
+    if (!preg_match('/^[6-9][0-9]{9}$/D', $mobile)) {
+        throw new RuntimeException('A valid 10-digit mobile number starting with 6, 7, 8, or 9 is mandatory.');
+    }
+
+    $email = null;
+    if ($rawEmail !== '') {
+        if (!filter_var($rawEmail, FILTER_VALIDATE_EMAIL)) {
+            throw new RuntimeException('The entered email address is invalid.');
+        }
+        $emailStmt = $pdo->prepare('SELECT id FROM users WHERE email = ? AND id <> ? LIMIT 1');
+        $emailStmt->execute([$rawEmail, $excludeUserId]);
+        if ($emailStmt->fetchColumn()) {
+            throw new RuntimeException('This email address is already registered to another user account.');
+        }
+        $email = $rawEmail;
+    }
+
+    $phoneStmt = $pdo->prepare('SELECT id FROM users WHERE mobile_no = ? AND id <> ? LIMIT 1');
+    $phoneStmt->execute([$mobile, $excludeUserId]);
+    if ($phoneStmt->fetchColumn()) {
+        throw new RuntimeException('This mobile number is already registered to an existing login account.');
+    }
+
+    if (!$isEdit) {
+        if (!$isOfficerRole && strlen($password) < 8) {
+            throw new RuntimeException('A password of at least 8 characters is required for administrative/staff accounts.');
+        }
+        if ($isOfficerRole && $password !== '' && strlen($password) < 8) {
+            throw new RuntimeException('If supplying a password for an officer, it must contain at least 8 characters.');
+        }
+    } else {
+        if ($password !== '' && strlen($password) < 8) {
+            throw new RuntimeException('If changing the password, it must contain at least 8 characters.');
+        }
+    }
+
+    if ($isOfficerRole && $officerId > 0) {
+        $checkOfficer = $pdo->prepare('
+            SELECT o.id, o.user_id, o.is_active, dm.department_id
+            FROM officers o
+            LEFT JOIN officer_department_map dm ON dm.officer_id = o.id
+            WHERE o.id = ?
+            LIMIT 1
+        ');
+        $checkOfficer->execute([$officerId]);
+        $masterOfficer = $checkOfficer->fetch(PDO::FETCH_ASSOC);
+
+        if (!$masterOfficer) {
+            throw new RuntimeException('Selected officer profile could not be found.');
+        }
+        $linkedTo = $masterOfficer['user_id'] !== null ? (int)$masterOfficer['user_id'] : 0;
+        if ($linkedTo !== 0 && $linkedTo !== $excludeUserId) {
+            throw new RuntimeException('Selected officer profile is already linked to another user account.');
+        }
+        if ((int)$masterOfficer['is_active'] !== 1 && $linkedTo !== $excludeUserId) {
+            throw new RuntimeException('Selected officer profile is inactive and cannot be newly linked.');
+        }
+        if (!$departmentId && $masterOfficer['department_id']) {
+            $departmentId = (int)$masterOfficer['department_id'];
+        }
+    } elseif ($isOfficerRole && !$isEdit && $officerId <= 0) {
+        throw new RuntimeException('Please select an active municipal officer profile to link to this Field Officer account.');
+    }
+
+    return [
+        'full_name'     => $name,
+        'email'         => $email,
+        'mobile_no'     => $mobile,
+        'password'      => $password,
+        'role'          => $role,
+        'is_officer'    => $isOfficerRole,
+        'department_id' => $departmentId,
+        'zone_id'       => $zoneId,
+        'ward_id'       => $wardId,
+        'officer_id'    => $isOfficerRole ? $officerId : 0,
+    ];
+}
+
 // -------------------------------------------------------------
 // Handle Single User Creation & Actions
 // -------------------------------------------------------------
@@ -18,119 +123,183 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     require_permission('users.manage');
     verify_csrf();
     $action = $_POST['action'] ?? '';
+    $pdo = db();
 
     try {
         if ($action === 'create_user') {
-            $name = trim($_POST['full_name'] ?? '');
-            $rawEmail = strtolower(trim($_POST['email'] ?? ''));
-            $mobile = normalize_mobile($_POST['mobile_no'] ?? '');
-            $password = $_POST['password'] ?? '';
-            $role = trim($_POST['role'] ?? '');
-            $departmentId = (int)($_POST['department_id'] ?? 0);
-            $zoneId = (int)($_POST['zone_id'] ?? 0);
-            $wardId = (int)($_POST['ward_id'] ?? 0);
-            $officerId = (int)($_POST['officer_id'] ?? 0);
+            $data = validate_user_account_input($pdo, $_POST, false, 0, $isSuperAdmin);
+            $passwordHash = password_hash($data['password'] !== '' ? $data['password'] : bin2hex(random_bytes(32)), PASSWORD_DEFAULT);
 
-            $roles = known_user_roles();
-            $isOfficerRole = in_array($role, ['Field Officer', 'Officer'], true);
+            $pdo->beginTransaction();
 
-            // 1. Validation rules
-            if ($name === '') {
-                throw new RuntimeException('Full Name is required.');
-            }
-            if (!in_array($role, $roles, true)) {
-                throw new RuntimeException('Please select a valid user role.');
-            }
-            if (!preg_match('/^[6-9][0-9]{9}$/D', $mobile)) {
-                throw new RuntimeException('A valid 10-digit mobile number starting with 6, 7, 8, or 9 is mandatory.');
-            }
-
-            // 2. Email validation (optional)
-            $email = null;
-            if ($rawEmail !== '') {
-                if (!filter_var($rawEmail, FILTER_VALIDATE_EMAIL)) {
-                    throw new RuntimeException('The entered email address is invalid.');
-                }
-                $emailStmt = db()->prepare('SELECT id FROM users WHERE email = ? LIMIT 1');
-                $emailStmt->execute([$rawEmail]);
-                if ($emailStmt->fetchColumn()) {
-                    throw new RuntimeException('This email address is already registered to another user account.');
-                }
-                $email = $rawEmail;
-            }
-
-            // 3. Mobile uniqueness check
-            $phoneStmt = db()->prepare('SELECT id FROM users WHERE mobile_no = ? LIMIT 1');
-            $phoneStmt->execute([$mobile]);
-            if ($phoneStmt->fetchColumn()) {
-                throw new RuntimeException('This mobile number is already registered to an existing login account.');
-            }
-
-            // 4. Password validation: Required for administrative roles; optional for officers (defaults to secure OTP hash)
-            if (!$isOfficerRole && strlen($password) < 8) {
-                throw new RuntimeException('A password of at least 8 characters is required for administrative/staff accounts.');
-            }
-            if ($isOfficerRole && $password !== '' && strlen($password) < 8) {
-                throw new RuntimeException('If supplying a password for an officer, it must contain at least 8 characters.');
-            }
-
-            // 5. Officer profile link requirement
-            if ($isOfficerRole) {
-                if ($officerId <= 0) {
-                    throw new RuntimeException('Please select an active municipal officer profile to link to this Field Officer account.');
-                }
-                $checkOfficer = db()->prepare('
-                    SELECT o.id, o.user_id, dm.department_id 
-                    FROM officers o 
-                    LEFT JOIN officer_department_map dm ON dm.officer_id = o.id 
-                    WHERE o.id = ? AND o.is_active = 1 
-                    LIMIT 1
-                ');
-                $checkOfficer->execute([$officerId]);
-                $masterOfficer = $checkOfficer->fetch(PDO::FETCH_ASSOC);
-
-                if (!$masterOfficer) {
-                    throw new RuntimeException('Selected officer profile is inactive or could not be found.');
-                }
-                if ($masterOfficer['user_id'] !== null) {
-                    throw new RuntimeException('Selected officer profile is already linked to another user account.');
-                }
-                if (!$departmentId && $masterOfficer['department_id']) {
-                    $departmentId = (int)$masterOfficer['department_id'];
-                }
-            }
-
-            $passwordHash = password_hash($password !== '' ? $password : bin2hex(random_bytes(32)), PASSWORD_DEFAULT);
-
-            db()->beginTransaction();
-
-            $insertStmt = db()->prepare(
+            $insertStmt = $pdo->prepare(
                 'INSERT INTO users
                  (full_name, email, mobile_no, password_hash, role, department_id, zone_id, ward_id, is_active, created_at, updated_at)
                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, NOW(), NOW())'
             );
             $insertStmt->execute([
-                $name,
-                $email,
-                $mobile,
+                $data['full_name'],
+                $data['email'],
+                $data['mobile_no'],
                 $passwordHash,
-                $role,
-                $departmentId ?: null,
-                $zoneId ?: null,
-                $wardId ?: null,
+                $data['role'],
+                $data['department_id'] ?: null,
+                $data['zone_id'] ?: null,
+                $data['ward_id'] ?: null,
             ]);
-            $newUserId = (int)db()->lastInsertId();
+            $newUserId = (int)$pdo->lastInsertId();
 
-            if ($isOfficerRole && $officerId > 0) {
-                $link = db()->prepare('UPDATE officers SET user_id = ? WHERE id = ? AND user_id IS NULL');
-                $link->execute([$newUserId, $officerId]);
+            if ($data['is_officer'] && $data['officer_id'] > 0) {
+                $link = $pdo->prepare('UPDATE officers SET user_id = ? WHERE id = ? AND user_id IS NULL');
+                $link->execute([$newUserId, $data['officer_id']]);
                 if ($link->rowCount() !== 1) {
                     throw new RuntimeException('Failed to reserve officer profile link; please try again.');
                 }
             }
 
-            db()->commit();
-            flash('success', "Account for '{$name}' created successfully." . ($officerId > 0 ? " Linked to Officer #{$officerId}." : ""));
+            $pdo->commit();
+            audit_log((int)$currentUser['id'], 'user_created', 'user', $newUserId, ['role' => $data['role'], 'mobile_no' => $data['mobile_no']]);
+            flash('success', "Account for '{$data['full_name']}' created successfully." . ($data['officer_id'] > 0 ? " Linked to Officer #{$data['officer_id']}." : ""));
+        } elseif ($action === 'edit_user') {
+            if (!$isSuperAdmin) {
+                throw new RuntimeException('Only a Super Administrator can edit login accounts.');
+            }
+            $userId = (int)($_POST['user_id'] ?? 0);
+            if ($userId <= 0) {
+                throw new RuntimeException('Invalid user account specified.');
+            }
+
+            $existingStmt = $pdo->prepare('SELECT * FROM users WHERE id = ? LIMIT 1');
+            $existingStmt->execute([$userId]);
+            $existingUser = $existingStmt->fetch(PDO::FETCH_ASSOC);
+            if (!$existingUser) {
+                throw new RuntimeException('User account not found.');
+            }
+            if ($existingUser['role'] === 'Super Admin' && !$isSuperAdmin) {
+                throw new RuntimeException('Only a Super Administrator can edit a Super Admin account.');
+            }
+
+            $isSelf = ($userId === (int)$currentUser['id']);
+            // Preserve self role & active status so administrator cannot lock themselves out
+            $postInput = $_POST;
+            if ($isSelf) {
+                $postInput['role'] = $existingUser['role'];
+            }
+            $newActive = $isSelf ? (int)$existingUser['is_active'] : ((int)($_POST['is_active'] ?? 1) ? 1 : 0);
+
+            if ($existingUser['role'] === 'Super Admin' && ((string)$postInput['role'] !== 'Super Admin' || $newActive === 0)) {
+                $cntStmt = $pdo->prepare("SELECT COUNT(*) FROM users WHERE role = 'Super Admin' AND is_active = 1 AND id <> ?");
+                $cntStmt->execute([$userId]);
+                if ((int)$cntStmt->fetchColumn() === 0) {
+                    throw new RuntimeException('Cannot disable or demote the last active Super Admin account.');
+                }
+            }
+
+            $data = validate_user_account_input($pdo, $postInput, true, $userId, $isSuperAdmin);
+
+            $pdo->beginTransaction();
+
+            $params = [
+                $data['full_name'],
+                $data['email'],
+                $data['mobile_no'],
+                $data['role'],
+                $data['department_id'] ?: null,
+                $data['zone_id'] ?: null,
+                $data['ward_id'] ?: null,
+                $newActive,
+            ];
+            $passwordSql = '';
+            if ($data['password'] !== '') {
+                $passwordSql = ', password_hash = ?';
+                $params[] = password_hash($data['password'], PASSWORD_DEFAULT);
+            }
+            $params[] = $userId;
+
+            $pdo->prepare(
+                "UPDATE users
+                 SET full_name = ?, email = ?, mobile_no = ?, role = ?, department_id = ?, zone_id = ?, ward_id = ?, is_active = ?{$passwordSql}, updated_at = NOW()
+                 WHERE id = ?"
+            )->execute($params);
+
+            // Reconcile officer link cleanly
+            $currentLinkedStmt = $pdo->prepare('SELECT id FROM officers WHERE user_id = ?');
+            $currentLinkedStmt->execute([$userId]);
+            $currentlyLinkedIds = array_map('intval', $currentLinkedStmt->fetchAll(PDO::FETCH_COLUMN));
+
+            $desiredOfficerId = $data['is_officer'] ? (int)$data['officer_id'] : 0;
+            foreach ($currentlyLinkedIds as $cid) {
+                if ($cid !== $desiredOfficerId) {
+                    $pdo->prepare('UPDATE officers SET user_id = NULL WHERE id = ? AND user_id = ?')->execute([$cid, $userId]);
+                }
+            }
+            if ($desiredOfficerId > 0 && !in_array($desiredOfficerId, $currentlyLinkedIds, true)) {
+                $link = $pdo->prepare('UPDATE officers SET user_id = ? WHERE id = ? AND user_id IS NULL');
+                $link->execute([$userId, $desiredOfficerId]);
+                if ($link->rowCount() !== 1) {
+                    throw new RuntimeException('Failed to update officer profile link; please try again.');
+                }
+            }
+
+            $pdo->commit();
+            audit_log((int)$currentUser['id'], 'user_updated', 'user', $userId, [
+                'role'       => $data['role'],
+                'mobile_no'  => $data['mobile_no'],
+                'is_active'  => $newActive,
+                'officer_id' => $desiredOfficerId,
+            ]);
+            flash('success', "Login account '{$data['full_name']}' (#{$userId}) updated successfully.");
+        } elseif ($action === 'delete_user') {
+            if (!$isSuperAdmin) {
+                throw new RuntimeException('Only a Super Administrator can delete login accounts.');
+            }
+            $userId = (int)($_POST['user_id'] ?? 0);
+            if ($userId <= 0) {
+                throw new RuntimeException('Invalid user account specified.');
+            }
+            if ($userId === (int)$currentUser['id']) {
+                throw new RuntimeException('You cannot delete the currently signed-in administrator account.');
+            }
+
+            $pdo->beginTransaction();
+
+            $targetStmt = $pdo->prepare('SELECT id, full_name, mobile_no, email, role, is_active FROM users WHERE id = ? LIMIT 1 FOR UPDATE');
+            $targetStmt->execute([$userId]);
+            $targetUser = $targetStmt->fetch(PDO::FETCH_ASSOC);
+            if (!$targetUser) {
+                throw new RuntimeException('User account not found.');
+            }
+            if ($targetUser['role'] === 'Super Admin' && !$isSuperAdmin) {
+                throw new RuntimeException('Only a Super Administrator can delete a Super Admin account.');
+            }
+            if ($targetUser['role'] === 'Super Admin' && (int)$targetUser['is_active'] === 1) {
+                $superCntStmt = $pdo->prepare("SELECT COUNT(*) FROM users WHERE role = 'Super Admin' AND is_active = 1 AND id <> ?");
+                $superCntStmt->execute([$userId]);
+                if ((int)$superCntStmt->fetchColumn() === 0) {
+                    throw new RuntimeException('Cannot delete the last active Super Admin account.');
+                }
+            }
+
+            // Respect ON DELETE RESTRICT governance audit tables cleanly
+            $stageApprovalsStmt = $pdo->prepare('SELECT COUNT(*) FROM officer_stage_approvals WHERE approved_by = ?');
+            $stageApprovalsStmt->execute([$userId]);
+            $policyApprovalsStmt = $pdo->prepare('SELECT COUNT(*) FROM pdf_escalation_policies WHERE approved_by = ?');
+            $policyApprovalsStmt->execute([$userId]);
+            if ((int)$stageApprovalsStmt->fetchColumn() > 0 || (int)$policyApprovalsStmt->fetchColumn() > 0) {
+                throw new RuntimeException('This account is recorded as an official approver on stage approvals or escalation policies and cannot be deleted. Disable the account instead.');
+            }
+
+            // Unlink any associated officer profile before deleting login row
+            $pdo->prepare('UPDATE officers SET user_id = NULL WHERE user_id = ?')->execute([$userId]);
+            $pdo->prepare('DELETE FROM users WHERE id = ?')->execute([$userId]);
+
+            $pdo->commit();
+            audit_log((int)$currentUser['id'], 'user_deleted', 'user', $userId, [
+                'deleted_name'   => $targetUser['full_name'],
+                'deleted_mobile' => $targetUser['mobile_no'],
+                'deleted_role'   => $targetUser['role'],
+            ]);
+            flash('success', "Login account '{$targetUser['full_name']}' (#{$userId}) deleted successfully.");
         } elseif ($action === 'toggle_user') {
             $userId = (int)($_POST['user_id'] ?? 0);
 
@@ -138,18 +307,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 throw new RuntimeException('You cannot disable the current active administrator account.');
             }
 
-            db()->exec('UPDATE users SET is_active = IF(is_active = 1, 0, 1) WHERE id = ' . $userId);
+            $pdo->prepare('UPDATE users SET is_active = IF(is_active = 1, 0, 1), updated_at = NOW() WHERE id = ?')->execute([$userId]);
             flash('success', 'User account status updated.');
         } elseif ($action === 'unlink_officer') {
             $officerId = (int)($_POST['officer_id'] ?? 0);
             if ($officerId > 0) {
-                db()->prepare('UPDATE officers SET user_id = NULL WHERE id = ?')->execute([$officerId]);
+                $pdo->prepare('UPDATE officers SET user_id = NULL WHERE id = ?')->execute([$officerId]);
                 flash('success', 'Officer profile unlinked from login account.');
             }
         } elseif ($action === 'update_officer_phone') {
             $officerId = (int)($_POST['officer_id'] ?? 0);
             $newMobile = trim((string)($_POST['new_mobile'] ?? ''));
-            $res = update_officer_phone_verified(db(), $officerId, $newMobile, (int)$currentUser['id']);
+            $res = update_officer_phone_verified($pdo, $officerId, $newMobile, (int)$currentUser['id']);
             if ($res['ok']) {
                 flash('success', $res['message']);
             } else {
@@ -157,13 +326,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
         }
     } catch (Throwable $exception) {
-        if (db()->inTransaction()) {
-            db()->rollBack();
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
         }
         flash('danger', $exception->getMessage());
     }
 
-    redirect('employee/users.php');
+    $redirectParams = [];
+    $retRole = trim((string)($_POST['return_role_filter'] ?? ''));
+    $retSearch = trim((string)($_POST['return_user_search'] ?? ''));
+    if ($retRole !== '') {
+        $redirectParams['role_filter'] = $retRole;
+    }
+    if ($retSearch !== '') {
+        $redirectParams['user_search'] = $retSearch;
+    }
+    redirect('employee/users.php' . ($redirectParams ? '?' . http_build_query($redirectParams) : ''));
 }
 
 // -------------------------------------------------------------
@@ -648,17 +826,62 @@ include __DIR__ . '/../includes/employee-header.php';
                                             <?php echo (int)$row['is_active'] ? 'Active' : 'Inactive'; ?>
                                         </span>
                                     </td>
-                                    <td class="text-end">
-                                        <?php if ((int)$row['id'] !== (int)$currentUser['id']): ?>
-                                            <form method="post" class="d-inline">
-                                                <?php echo csrf_field(); ?>
-                                                <input type="hidden" name="action" value="toggle_user">
-                                                <input type="hidden" name="user_id" value="<?php echo (int)$row['id']; ?>">
-                                                <button class="btn btn-sm <?php echo (int)$row['is_active'] ? 'btn-outline-secondary' : 'btn-outline-success'; ?>" title="Toggle status">
-                                                    <?php echo (int)$row['is_active'] ? 'Disable' : 'Enable'; ?>
+                                    <td class="text-end text-nowrap">
+                                        <?php
+                                            $isSelfRow = ((int)$row['id'] === (int)$currentUser['id']);
+                                            $canEditRow = $isSuperAdmin;
+                                            $canDeleteRow = $isSuperAdmin && !$isSelfRow;
+                                            $linkedOfficerLabel = $row['linked_officer_id']
+                                                ? ('#' . (int)$row['linked_officer_id'] . ' - ' . $row['linked_officer_name'] . ($row['linked_designation'] ? ' (' . $row['linked_designation'] . ')' : ''))
+                                                : '';
+                                        ?>
+                                        <div class="d-inline-flex gap-1 justify-content-end align-items-center">
+                                            <?php if ($canEditRow): ?>
+                                                <button type="button"
+                                                        class="btn btn-sm btn-outline-primary"
+                                                        title="Edit account details"
+                                                        data-user-id="<?php echo (int)$row['id']; ?>"
+                                                        data-full-name="<?php echo e($row['full_name']); ?>"
+                                                        data-mobile="<?php echo e($row['mobile_no'] ?? ''); ?>"
+                                                        data-email="<?php echo e($row['email'] ?? ''); ?>"
+                                                        data-role="<?php echo e($row['role']); ?>"
+                                                        data-department-id="<?php echo (int)($row['department_id'] ?? 0); ?>"
+                                                        data-zone-id="<?php echo (int)($row['zone_id'] ?? 0); ?>"
+                                                        data-ward-id="<?php echo (int)($row['ward_id'] ?? 0); ?>"
+                                                        data-is-active="<?php echo (int)$row['is_active']; ?>"
+                                                        data-officer-id="<?php echo (int)($row['linked_officer_id'] ?? 0); ?>"
+                                                        data-officer-label="<?php echo e($linkedOfficerLabel); ?>"
+                                                        data-is-self="<?php echo $isSelfRow ? '1' : '0'; ?>"
+                                                        onclick="openEditUserModal(this)">
+                                                    <i class="bi bi-pencil-square me-1"></i>Edit
                                                 </button>
-                                            </form>
-                                        <?php endif; ?>
+                                            <?php endif; ?>
+                                            <?php if (!$isSelfRow): ?>
+                                                <form method="post" class="d-inline">
+                                                    <?php echo csrf_field(); ?>
+                                                    <input type="hidden" name="action" value="toggle_user">
+                                                    <input type="hidden" name="user_id" value="<?php echo (int)$row['id']; ?>">
+                                                    <input type="hidden" name="return_role_filter" value="<?php echo e($userFilterRole); ?>">
+                                                    <input type="hidden" name="return_user_search" value="<?php echo e($userSearch); ?>">
+                                                    <button class="btn btn-sm <?php echo (int)$row['is_active'] ? 'btn-outline-secondary' : 'btn-outline-success'; ?>" title="Toggle status">
+                                                        <?php echo (int)$row['is_active'] ? 'Disable' : 'Enable'; ?>
+                                                    </button>
+                                                </form>
+                                            <?php endif; ?>
+                                            <?php if ($canDeleteRow): ?>
+                                                <button type="button"
+                                                        class="btn btn-sm btn-outline-danger"
+                                                        title="Delete login account"
+                                                        data-user-id="<?php echo (int)$row['id']; ?>"
+                                                        data-full-name="<?php echo e($row['full_name']); ?>"
+                                                        data-mobile="<?php echo e($row['mobile_no'] ?? ''); ?>"
+                                                        data-role="<?php echo e($row['role']); ?>"
+                                                        data-officer-label="<?php echo e($linkedOfficerLabel); ?>"
+                                                        onclick="openDeleteUserModal(this)">
+                                                    <i class="bi bi-trash"></i> Delete
+                                                </button>
+                                            <?php endif; ?>
+                                        </div>
                                     </td>
                                 </tr>
                             <?php endforeach; ?>
@@ -669,6 +892,150 @@ include __DIR__ . '/../includes/employee-header.php';
         </div>
     </div>
 </div>
+
+<?php if ($isSuperAdmin): ?>
+<!-- ============================================================= -->
+<!-- Edit Login Account Modal (Super Admin Only)                   -->
+<!-- ============================================================= -->
+<div class="modal fade" id="editUserModal" tabindex="-1" aria-labelledby="editUserModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-lg">
+        <div class="modal-content border-0 shadow">
+            <form method="post" id="editUserForm">
+                <?php echo csrf_field(); ?>
+                <input type="hidden" name="action" value="edit_user">
+                <input type="hidden" name="user_id" id="editUserId">
+                <input type="hidden" name="return_role_filter" value="<?php echo e($userFilterRole); ?>">
+                <input type="hidden" name="return_user_search" value="<?php echo e($userSearch); ?>">
+                <div class="modal-header bg-primary text-white">
+                    <h5 class="modal-title fw-bold" id="editUserModalLabel">
+                        <i class="bi bi-pencil-square me-2"></i>Edit Login Account Details
+                    </h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body p-4">
+                    <div class="row g-3">
+                        <div class="col-md-6">
+                            <label class="form-label fw-bold required">Full Name</label>
+                            <input type="text" class="form-control" name="full_name" id="editFullName" required>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label fw-bold required">Mobile Number</label>
+                            <div class="input-group">
+                                <span class="input-group-text bg-light">+91</span>
+                                <input type="tel" class="form-control" name="mobile_no" id="editMobileNo" maxlength="10" pattern="[6-9][0-9]{9}" required>
+                            </div>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold">Email Address (Optional)</label>
+                            <input type="email" class="form-control" name="email" id="editEmail" placeholder="Leave blank for phone-only OTP">
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label fw-bold required">Role</label>
+                            <select class="form-select" name="role" id="editRole" required onchange="handleEditRoleChange()">
+                                <?php foreach (known_user_roles() as $rOpt): ?>
+                                    <?php if ($rOpt === 'Super Admin' && !$isSuperAdmin) continue; ?>
+                                    <option value="<?php echo e($rOpt); ?>"><?php echo e($rOpt); ?></option>
+                                <?php endforeach; ?>
+                            </select>
+                            <div class="form-text small" id="editSelfRoleNote" style="display:none;">Current session role cannot be changed here.</div>
+                        </div>
+                        <div class="col-12" id="editOfficerGroup">
+                            <label class="form-label fw-semibold text-primary">Linked Officer Profile</label>
+                            <select class="form-select" name="officer_id" id="editOfficerId">
+                                <option value="">-- Unlinked / None --</option>
+                                <?php foreach ($availableOfficers as $item): ?>
+                                    <option value="<?php echo (int)$item['id']; ?>">
+                                        #<?php echo (int)$item['id']; ?> - <?php echo e($item['officer_name']); ?> (<?php echo e($item['designation']); ?><?php echo $item['department_name'] ? ' • ' . e($item['department_name']) : ''; ?>)
+                                    </option>
+                                <?php endforeach; ?>
+                            </select>
+                            <div class="form-text small">Keep current officer, switch to an unlinked active officer, or select Unlinked.</div>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label fw-semibold">Department Scope</label>
+                            <select class="form-select" name="department_id" id="editDepartmentId">
+                                <option value="">None / Corporate Level</option>
+                                <?php foreach ($departments as $dept): ?>
+                                    <option value="<?php echo (int)$dept['id']; ?>"><?php echo e($dept['department_name']); ?></option>
+                                <?php endforeach; ?>
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label fw-semibold">Zone Scope</label>
+                            <select class="form-select" name="zone_id" id="editZoneId">
+                                <option value="">None</option>
+                                <?php foreach ($zones as $zone): ?>
+                                    <option value="<?php echo (int)$zone['id']; ?>">Zone <?php echo e($zone['zone_no']); ?></option>
+                                <?php endforeach; ?>
+                            </select>
+                        </div>
+                        <div class="col-md-4">
+                            <label class="form-label fw-semibold">Ward Scope</label>
+                            <select class="form-select" name="ward_id" id="editWardId">
+                                <option value="">None</option>
+                                <?php foreach ($wards as $ward): ?>
+                                    <option value="<?php echo (int)$ward['id']; ?>">Ward <?php echo e($ward['ward_no']); ?></option>
+                                <?php endforeach; ?>
+                            </select>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold">Account Status</label>
+                            <select class="form-select" name="is_active" id="editIsActive">
+                                <option value="1">Active</option>
+                                <option value="0">Inactive</option>
+                            </select>
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold">New Password (Optional)</label>
+                            <input type="password" class="form-control" name="password" id="editPassword" minlength="8" placeholder="Leave blank to keep existing password">
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-primary fw-bold">
+                        <i class="bi bi-check2-circle me-1"></i>Save Changes
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<!-- ============================================================= -->
+<!-- Delete Login Account Confirmation Modal                       -->
+<!-- ============================================================= -->
+<div class="modal fade" id="deleteUserModal" tabindex="-1" aria-labelledby="deleteUserModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow">
+            <form method="post">
+                <?php echo csrf_field(); ?>
+                <input type="hidden" name="action" value="delete_user">
+                <input type="hidden" name="user_id" id="deleteUserId">
+                <input type="hidden" name="return_role_filter" value="<?php echo e($userFilterRole); ?>">
+                <input type="hidden" name="return_user_search" value="<?php echo e($userSearch); ?>">
+                <div class="modal-header bg-danger text-white">
+                    <h5 class="modal-title fw-bold" id="deleteUserModalLabel">
+                        <i class="bi bi-exclamation-triangle-fill me-2"></i>Delete Login Account
+                    </h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body p-4">
+                    <p class="mb-2">Are you sure you want to permanently delete the login account for <strong id="deleteUserName"></strong> (<span class="font-monospace" id="deleteUserMeta"></span>)?</p>
+                    <div class="alert alert-warning small py-2 mb-0" id="deleteOfficerNotice" style="display:none;"></div>
+                    <p class="text-muted small mt-2 mb-0">Existing municipal complaints, officer master records, and historical activity logs will be preserved.</p>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-danger fw-bold">
+                        <i class="bi bi-trash me-1"></i>Delete Account
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+<?php endif; ?>
 
 <!-- ============================================================= -->
 <!-- Bulk Provision Modal with Live Progress & Batch Runner        -->
@@ -1252,6 +1619,89 @@ function escapeHtml(str) {
         .replace(/>/g, '&gt;')
         .replace(/"/g, '&quot;')
         .replace(/'/g, '&#039;');
+}
+
+function handleEditRoleChange() {
+    const roleEl = document.getElementById('editRole');
+    const officerGroup = document.getElementById('editOfficerGroup');
+    if (!roleEl || !officerGroup) return;
+    const isOfficer = (roleEl.value === 'Field Officer' || roleEl.value === 'Officer');
+    officerGroup.style.display = isOfficer ? 'block' : 'none';
+}
+
+function openEditUserModal(btn) {
+    const d = btn.dataset;
+    document.getElementById('editUserId').value = d.userId || '';
+    document.getElementById('editFullName').value = d.fullName || '';
+    document.getElementById('editMobileNo').value = (d.mobile || '').replace(/[^0-9]/g, '').slice(-10);
+    document.getElementById('editEmail').value = d.email || '';
+    document.getElementById('editPassword').value = '';
+    document.getElementById('editDepartmentId').value = (d.departmentId && d.departmentId !== '0') ? d.departmentId : '';
+    document.getElementById('editZoneId').value = (d.zoneId && d.zoneId !== '0') ? d.zoneId : '';
+    document.getElementById('editWardId').value = (d.wardId && d.wardId !== '0') ? d.wardId : '';
+
+    const roleSelect = document.getElementById('editRole');
+    const statusSelect = document.getElementById('editIsActive');
+    const selfNote = document.getElementById('editSelfRoleNote');
+    const isSelf = (d.isSelf === '1');
+
+    if (roleSelect) {
+        roleSelect.value = d.role || 'Field Officer';
+        roleSelect.disabled = isSelf;
+    }
+    if (statusSelect) {
+        statusSelect.value = d.isActive === '0' ? '0' : '1';
+        statusSelect.disabled = isSelf;
+    }
+    if (selfNote) {
+        selfNote.style.display = isSelf ? 'block' : 'none';
+    }
+
+    const officerSelect = document.getElementById('editOfficerId');
+    if (officerSelect) {
+        // Remove any previously injected row-specific dynamic option
+        officerSelect.querySelectorAll('option[data-dynamic-current="1"]').forEach(opt => opt.remove());
+        const officerId = d.officerId || '0';
+        if (officerId && officerId !== '0') {
+            let existingOpt = officerSelect.querySelector(`option[value="${officerId}"]`);
+            if (!existingOpt) {
+                existingOpt = document.createElement('option');
+                existingOpt.value = officerId;
+                existingOpt.setAttribute('data-dynamic-current', '1');
+                existingOpt.textContent = (d.officerLabel || ('Officer #' + officerId)) + ' [Current]';
+                officerSelect.insertBefore(existingOpt, officerSelect.options[1] || null);
+            }
+            officerSelect.value = officerId;
+        } else {
+            officerSelect.value = '';
+        }
+    }
+
+    handleEditRoleChange();
+    const modalEl = document.getElementById('editUserModal');
+    if (modalEl) {
+        new bootstrap.Modal(modalEl).show();
+    }
+}
+
+function openDeleteUserModal(btn) {
+    const d = btn.dataset;
+    document.getElementById('deleteUserId').value = d.userId || '';
+    document.getElementById('deleteUserName').textContent = d.fullName || 'User';
+    document.getElementById('deleteUserMeta').textContent = `ID #${d.userId} · ${d.mobile || '-'} · ${d.role || ''}`;
+    const notice = document.getElementById('deleteOfficerNotice');
+    if (notice) {
+        if (d.officerLabel) {
+            notice.textContent = `Linked profile (${d.officerLabel}) will be unlinked automatically.`;
+            notice.style.display = 'block';
+        } else {
+            notice.style.display = 'none';
+        }
+    }
+    const modalEl = document.getElementById('deleteUserModal');
+    if (modalEl) {
+        new bootstrap.Modal(modalEl).show();
+    }
 }
 
 // -------------------------------------------------------------
