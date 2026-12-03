@@ -150,7 +150,14 @@ header('Cache-Control: no-store, private');
 
 $attachmentStmt = $pdo->prepare('SELECT id, complaint_id, file_path, original_name, mime_type, file_size FROM complaint_attachments WHERE complaint_id = ? ORDER BY id');
 $attachmentStmt->execute([$complaint['id']]);
-[$attachments,$detailEvidenceByHistory] = complaint_evidence_split($pdo,$attachmentStmt->fetchAll(),false);
+$rawLocalAttachments = $attachmentStmt->fetchAll();
+[$attachments,$detailEvidenceByHistory] = complaint_evidence_split($pdo,$rawLocalAttachments,false);
+require_once __DIR__ . '/includes/remote-attachments.php';
+$remoteAttachmentService = new RemoteAttachmentService($pdo);
+$remoteAttachments = $remoteAttachmentService->getAttachmentsForComplaint($complaint, $rawLocalAttachments);
+if ($remoteAttachments) {
+    $attachments = array_merge($attachments, $remoteAttachments);
+}
 
 $feedbackStmt = $pdo->prepare('SELECT rating, feedback_text FROM feedback WHERE complaint_id = ? LIMIT 1');
 $feedbackStmt->execute([$complaint['id']]);

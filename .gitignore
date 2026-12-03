@@ -16,3 +16,4 @@ database/backups/
 scratch/
 test-reports/
 testsmartcitytiruppur
+config/remote_attachments.local.php

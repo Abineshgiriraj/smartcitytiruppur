@@ -2,6 +2,40 @@
 declare(strict_types=1);
 require_once __DIR__ . '/includes/bootstrap.php';
 require_once __DIR__ . '/includes/complaint-evidence.php';
+require_once __DIR__ . '/includes/remote-attachments.php';
+
+$inlineRequested = isset($_GET['view']) && $_GET['view'] === 'inline';
+
+if (isset($_GET['remote'])) {
+    $complaintId = (int)($_GET['complaint_id'] ?? 0);
+    $requestedFile = trim((string)($_GET['file'] ?? ''));
+    if ($complaintId <= 0 || $requestedFile === '') {
+        http_response_code(400);
+        exit('Invalid attachment request.');
+    }
+
+    $cStmt = db()->prepare('SELECT id, reference_no FROM complaints WHERE id = ? AND is_deleted = 0 LIMIT 1');
+    $cStmt->execute([$complaintId]);
+    $complaint = $cStmt->fetch();
+    if (!$complaint) {
+        http_response_code(404);
+        exit('Attachment not found.');
+    }
+
+    $remoteService = new RemoteAttachmentService(db());
+    $resolved = $remoteService->resolveForServing($complaint, $requestedFile);
+    if (!$resolved) {
+        http_response_code(404);
+        exit('Attachment file not found.');
+    }
+
+    complaint_attachment_stream_file(
+        $resolved['path'],
+        $resolved['mime_type'],
+        $resolved['original_name'],
+        $inlineRequested
+    );
+}
 
 $attachmentId = (int)($_GET['id'] ?? 0);
 
@@ -33,13 +67,9 @@ if (!$path || !$storageRoot || !str_starts_with($path, rtrim($storageRoot, DIREC
     exit('Attachment file not found.');
 }
 
-$disposition = (isset($_GET['view']) && $_GET['view'] === 'inline' && str_starts_with((string)$attachment['mime_type'], 'image/')) ? 'inline' : 'attachment';
-
-header('X-Content-Type-Options: nosniff');
-header('Cache-Control: private, no-store');
-header('Content-Type: ' . $attachment['mime_type']);
-header('Content-Length: ' . filesize($path));
-$safeName=preg_replace('/[^a-zA-Z0-9._-]/','_',basename((string)$attachment['original_name']));
-header('Content-Disposition: ' . $disposition . '; filename="' . $safeName . '"; filename*=UTF-8\'\''.rawurlencode((string)$attachment['original_name']));
-readfile($path);
-exit;
+complaint_attachment_stream_file(
+    $path,
+    (string)$attachment['mime_type'],
+    (string)$attachment['original_name'],
+    $inlineRequested
+);

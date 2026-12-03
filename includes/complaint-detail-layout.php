@@ -182,8 +182,14 @@ $detailFileSize = static function ($bytes): string {
               $isImage=str_starts_with((string)($attachment['mime_type']??''),'image/');
               $isPdf=(string)($attachment['mime_type']??'')==='application/pdf';
               $fileIcon=$isImage?'bi-file-earmark-image':($isPdf?'bi-file-earmark-pdf':'bi-file-earmark-text');
-              $downloadUrl=url($detailAttachmentUrl.'?id='.(int)$attachment['id']);
-              $inlineUrl=url($detailAttachmentUrl.'?id='.(int)$attachment['id'].'&view=inline');
+              if (!empty($attachment['is_remote'])) {
+                $remoteQuery = 'remote=1&complaint_id='.(int)($attachment['complaint_id'] ?? $complaint['id'] ?? 0).'&file='.rawurlencode((string)($attachment['original_name'] ?? ''));
+                $downloadUrl = url($detailAttachmentUrl.'?'.$remoteQuery);
+                $inlineUrl = url($detailAttachmentUrl.'?'.$remoteQuery.'&view=inline');
+              } else {
+                $downloadUrl=url($detailAttachmentUrl.'?id='.(int)$attachment['id']);
+                $inlineUrl=url($detailAttachmentUrl.'?id='.(int)$attachment['id'].'&view=inline');
+              }
               $fileName=$detailDash($attachment['original_name']??null);
             ?>
               <div class="scd-file <?php echo $isImage ? 'scd-file-with-image' : ''; ?>">
