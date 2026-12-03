@@ -170,6 +170,55 @@ $detailFileSize = static function ($bytes): string {
         </details>
       <?php endif; ?>
 
+      <?php
+      $closureAttachments = $closureAttachments ?? [];
+      $renderAttachmentCards = static function (array $items) use ($detailAttachmentUrl, $detailDash, $detailFileSize, $detailIsStaff, $complaint): void {
+        ?>
+        <div class="scd-files">
+          <?php foreach ($items as $attachment):
+            $isImage=str_starts_with((string)($attachment['mime_type']??''),'image/');
+            $isPdf=(string)($attachment['mime_type']??'')==='application/pdf';
+            $fileIcon=$isImage?'bi-file-earmark-image':($isPdf?'bi-file-earmark-pdf':'bi-file-earmark-text');
+            if (!empty($attachment['is_remote'])) {
+              $remoteQuery = 'remote=1&complaint_id='.(int)($attachment['complaint_id'] ?? $complaint['id'] ?? 0).'&file='.rawurlencode((string)($attachment['original_name'] ?? ''));
+              $downloadUrl = url($detailAttachmentUrl.'?'.$remoteQuery);
+              $inlineUrl = url($detailAttachmentUrl.'?'.$remoteQuery.'&view=inline');
+            } else {
+              $downloadUrl=url($detailAttachmentUrl.'?id='.(int)$attachment['id']);
+              $inlineUrl=url($detailAttachmentUrl.'?id='.(int)$attachment['id'].'&view=inline');
+            }
+            $fileName=$detailDash($attachment['original_name']??null);
+            $isStaffOnlyDoc = $detailIsStaff && array_key_exists('public', $attachment) && empty($attachment['public']);
+          ?>
+            <div class="scd-file <?php echo $isImage ? 'scd-file-with-image' : ''; ?>">
+              <?php if ($isImage): ?>
+                <div class="scd-file-preview-wrap">
+                  <img src="<?php echo e($inlineUrl); ?>" alt="<?php echo e($fileName); ?>" class="scd-file-thumb" loading="lazy" onclick="openComplaintImageModal('<?php echo e($inlineUrl); ?>', '<?php echo e(addslashes($fileName)); ?>', '<?php echo e($downloadUrl); ?>')">
+                  <button type="button" class="scd-file-zoom-btn" title="View large size" onclick="openComplaintImageModal('<?php echo e($inlineUrl); ?>', '<?php echo e(addslashes($fileName)); ?>', '<?php echo e($downloadUrl); ?>')">
+                    <i class="bi bi-arrows-fullscreen"></i>
+                  </button>
+                </div>
+              <?php else: ?>
+                <span class="scd-file-icon"><i class="bi <?php echo $fileIcon; ?>" aria-hidden="true"></i></span>
+              <?php endif; ?>
+              <div class="scd-file-text">
+                <?php if ($isImage): ?>
+                  <strong class="scd-file-clickable" onclick="openComplaintImageModal('<?php echo e($inlineUrl); ?>', '<?php echo e(addslashes($fileName)); ?>', '<?php echo e($downloadUrl); ?>')"><?php echo e($fileName); ?></strong>
+                <?php else: ?>
+                  <a href="<?php echo e($downloadUrl); ?>" class="text-decoration-none text-dark"><strong><?php echo e($fileName); ?></strong></a>
+                <?php endif; ?>
+                <small><?php echo e(strtoupper((string)($attachment['mime_type']??'File'))); ?> · <?php echo e($detailFileSize($attachment['file_size']??0)); ?><?php echo $isStaffOnlyDoc ? ' · Staff only' : ''; ?></small>
+              </div>
+              <a href="<?php echo e($downloadUrl); ?>" class="scd-file-download" title="Download attachment" download>
+                <i class="bi bi-download" aria-hidden="true"></i>
+              </a>
+            </div>
+          <?php endforeach; ?>
+        </div>
+        <?php
+      };
+      ?>
+
       <section class="scd-panel" aria-labelledby="scd-attachments-title">
         <div class="scd-section-title"><span class="scd-section-icon"><i class="bi bi-paperclip"></i></span><div><small>SUPPORTING EVIDENCE</small><h2 id="scd-attachments-title">Citizen &amp; Historical Attachments</h2></div>
           <span class="scd-count"><?php echo count($attachments); ?> file<?php echo count($attachments)===1?'':'s'; ?></span>
@@ -177,48 +226,18 @@ $detailFileSize = static function ($bytes): string {
         <?php if (!$attachments): ?>
           <div class="scd-compact-empty"><i class="bi bi-paperclip"></i> No attachments uploaded</div>
         <?php else: ?>
-          <div class="scd-files">
-            <?php foreach ($attachments as $attachment):
-              $isImage=str_starts_with((string)($attachment['mime_type']??''),'image/');
-              $isPdf=(string)($attachment['mime_type']??'')==='application/pdf';
-              $fileIcon=$isImage?'bi-file-earmark-image':($isPdf?'bi-file-earmark-pdf':'bi-file-earmark-text');
-              if (!empty($attachment['is_remote'])) {
-                $remoteQuery = 'remote=1&complaint_id='.(int)($attachment['complaint_id'] ?? $complaint['id'] ?? 0).'&file='.rawurlencode((string)($attachment['original_name'] ?? ''));
-                $downloadUrl = url($detailAttachmentUrl.'?'.$remoteQuery);
-                $inlineUrl = url($detailAttachmentUrl.'?'.$remoteQuery.'&view=inline');
-              } else {
-                $downloadUrl=url($detailAttachmentUrl.'?id='.(int)$attachment['id']);
-                $inlineUrl=url($detailAttachmentUrl.'?id='.(int)$attachment['id'].'&view=inline');
-              }
-              $fileName=$detailDash($attachment['original_name']??null);
-            ?>
-              <div class="scd-file <?php echo $isImage ? 'scd-file-with-image' : ''; ?>">
-                <?php if ($isImage): ?>
-                  <div class="scd-file-preview-wrap">
-                    <img src="<?php echo e($inlineUrl); ?>" alt="<?php echo e($fileName); ?>" class="scd-file-thumb" loading="lazy" onclick="openComplaintImageModal('<?php echo e($inlineUrl); ?>', '<?php echo e(addslashes($fileName)); ?>', '<?php echo e($downloadUrl); ?>')">
-                    <button type="button" class="scd-file-zoom-btn" title="View large size" onclick="openComplaintImageModal('<?php echo e($inlineUrl); ?>', '<?php echo e(addslashes($fileName)); ?>', '<?php echo e($downloadUrl); ?>')">
-                      <i class="bi bi-arrows-fullscreen"></i>
-                    </button>
-                  </div>
-                <?php else: ?>
-                  <span class="scd-file-icon"><i class="bi <?php echo $fileIcon; ?>" aria-hidden="true"></i></span>
-                <?php endif; ?>
-                <div class="scd-file-text">
-                  <?php if ($isImage): ?>
-                    <strong class="scd-file-clickable" onclick="openComplaintImageModal('<?php echo e($inlineUrl); ?>', '<?php echo e(addslashes($fileName)); ?>', '<?php echo e($downloadUrl); ?>')"><?php echo e($fileName); ?></strong>
-                  <?php else: ?>
-                    <a href="<?php echo e($downloadUrl); ?>" class="text-decoration-none text-dark"><strong><?php echo e($fileName); ?></strong></a>
-                  <?php endif; ?>
-                  <small><?php echo e(strtoupper((string)($attachment['mime_type']??'File'))); ?> · <?php echo e($detailFileSize($attachment['file_size']??0)); ?></small>
-                </div>
-                <a href="<?php echo e($downloadUrl); ?>" class="scd-file-download" title="Download attachment" download>
-                  <i class="bi bi-download" aria-hidden="true"></i>
-                </a>
-              </div>
-            <?php endforeach; ?>
-          </div>
+          <?php $renderAttachmentCards($attachments); ?>
         <?php endif; ?>
       </section>
+
+      <?php if ($closureAttachments): ?>
+      <section class="scd-panel" aria-labelledby="scd-closure-evidence-title">
+        <div class="scd-section-title"><span class="scd-section-icon"><i class="bi bi-check2-circle"></i></span><div><small>VERIFIED ACTION TAKEN</small><h2 id="scd-closure-evidence-title">Action Taken – Closure Evidence</h2></div>
+          <span class="scd-count"><?php echo count($closureAttachments); ?> file<?php echo count($closureAttachments)===1?'':'s'; ?></span>
+        </div>
+        <?php $renderAttachmentCards($closureAttachments); ?>
+      </section>
+      <?php endif; ?>
 
       <!-- Lightbox / Modal for Large Image View -->
       <div id="complaintImageModal" class="scd-image-modal" style="display:none;" onclick="closeComplaintImageModal(event)">

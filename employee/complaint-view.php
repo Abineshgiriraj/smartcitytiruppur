@@ -405,6 +405,7 @@ $remoteAttachments = $remoteAttachmentService->getAttachmentsForComplaint($compl
 if ($remoteAttachments) {
     $attachments = array_merge($attachments, $remoteAttachments);
 }
+$closureAttachments = $remoteAttachmentService->getClosureAttachmentsForComplaint($complaint, $rawLocalAttachments, true);
 
 include __DIR__ . '/../includes/employee-header.php';
 ?>

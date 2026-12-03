@@ -48,6 +48,8 @@ return array_replace([
     'index_ttl' => 3600,
     // Verified historical ICTS prefixes corresponding to ComplaintReferenceNo
     'prefixes' => ['one', 'two', 'third', 'Fouth', 'fourth'],
+    // Verified historical ICTS closure prefixes corresponding strictly to raw_complaints.ComplaintID
+    'closure_prefixes' => ['one_closed_', 'two_closed_'],
     'allowed_extensions' => [
         'jpg'  => 'image/jpeg',
         'jpeg' => 'image/jpeg',

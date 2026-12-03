@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 /**
  * Reusable service for on-demand retrieval, indexing, optional local caching,
- * and authorization-safe streaming of historical ICTS complaint attachments.
+ * and authorization-safe streaming of historical ICTS complaint & closure attachments.
  */
 final class RemoteAttachmentService
 {
@@ -12,11 +12,13 @@ final class RemoteAttachmentService
     private ?bool $reachableMemo = null;
 
     private const PREFIX_ORDER = [
-        'one'    => 1,
-        'two'    => 2,
-        'third'  => 3,
-        'fouth'  => 4,
-        'fourth' => 4,
+        'one'         => 1,
+        'two'         => 2,
+        'third'       => 3,
+        'fouth'       => 4,
+        'fourth'      => 4,
+        'one_closed_' => 1,
+        'two_closed_' => 2,
     ];
 
     public function __construct(?PDO $pdo = null, ?array $config = null)
@@ -59,44 +61,67 @@ final class RemoteAttachmentService
 
     /**
      * Validate a historical filename strictly against verified ICTS naming rules:
-     *   <prefix><exact_numeric_reference>.<allowed_ext>
-     * Explicitly rejects _closed_ (which uses ComplaintID), path separators, traversal, or unnumbered files.
+     *   1) Citizen/complaint files: <one|two|third|Fouth|fourth><exact_reference_no>.<ext>
+     *   2) Closure files:           <one|two>_closed_[ ]<exact_ComplaintID>.<ext>
+     * Rejects path separators, traversal, null bytes, unnumbered files, or unknown prefixes.
      */
     public function parseVerifiedFilename(string $filename): ?array
     {
         if ($filename === '' || strlen($filename) > 255) {
             return null;
         }
-        // Reject any path separators, traversal, or control characters
         if (preg_match('/[\/\\\\\x00-\x1f\x7f]/', $filename) || str_contains($filename, '..')) {
             return null;
         }
-        if (!preg_match('/^(one|two|third|fouth|fourth)([0-9]+)\.([a-z0-9]+)$/i', $filename, $m)) {
-            return null;
-        }
-
-        $prefix = $m[1];
-        $prefixLower = strtolower($prefix);
-        $referenceNo = $m[2];
-        $ext = strtolower($m[3]);
 
         $allowed = $this->config['allowed_extensions'] ?? [];
-        if (!isset($allowed[$ext])) {
-            return null;
+
+        if (preg_match('/^(one|two)_closed_\s*([0-9]+)\.([a-z0-9]+)$/i', $filename, $m)) {
+            $ext = strtolower($m[3]);
+            if (!isset($allowed[$ext])) {
+                return null;
+            }
+            $prefixKey = strtolower($m[1]) . '_closed_';
+            $complaintId = (int)$m[2];
+            if ($complaintId <= 0) {
+                return null;
+            }
+            return [
+                'filename'            => $filename,
+                'attachment_kind'     => 'closure',
+                'prefix'              => $prefixKey,
+                'prefix_order'        => self::PREFIX_ORDER[$prefixKey] ?? 99,
+                'reference_no'        => null,
+                'source_complaint_id' => $complaintId,
+                'ext'                 => $ext,
+                'mime_type'           => $allowed[$ext],
+            ];
         }
 
-        return [
-            'filename'     => $filename,
-            'prefix'       => $prefix,
-            'prefix_order' => self::PREFIX_ORDER[$prefixLower] ?? 99,
-            'reference_no' => $referenceNo,
-            'ext'          => $ext,
-            'mime_type'    => $allowed[$ext],
-        ];
+        if (preg_match('/^(one|two|third|fouth|fourth)([0-9]+)\.([a-z0-9]+)$/i', $filename, $m)) {
+            $ext = strtolower($m[3]);
+            if (!isset($allowed[$ext])) {
+                return null;
+            }
+            $prefix = $m[1];
+            $prefixLower = strtolower($prefix);
+            return [
+                'filename'            => $filename,
+                'attachment_kind'     => 'citizen',
+                'prefix'              => $prefix,
+                'prefix_order'        => self::PREFIX_ORDER[$prefixLower] ?? 99,
+                'reference_no'        => $m[2],
+                'source_complaint_id' => null,
+                'ext'                 => $ext,
+                'mime_type'           => $allowed[$ext],
+            ];
+        }
+
+        return null;
     }
 
     /**
-     * Ensure remote_attachment_index table exists (idempotent).
+     * Ensure remote_attachment_index table exists and has v2 closure columns (idempotent).
      */
     public function ensureIndexTable(): void
     {
@@ -108,6 +133,8 @@ final class RemoteAttachmentService
             CREATE TABLE IF NOT EXISTS remote_attachment_index (
                 id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
                 reference_no VARCHAR(64) NOT NULL,
+                attachment_kind VARCHAR(20) NOT NULL DEFAULT 'citizen',
+                source_complaint_id BIGINT UNSIGNED NULL DEFAULT NULL,
                 prefix VARCHAR(20) NOT NULL,
                 prefix_order TINYINT UNSIGNED NOT NULL DEFAULT 99,
                 filename VARCHAR(255) NOT NULL,
@@ -116,9 +143,21 @@ final class RemoteAttachmentService
                 file_size INT UNSIGNED NULL DEFAULT NULL,
                 indexed_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 UNIQUE KEY uq_remote_filename (filename),
-                KEY idx_remote_ref_order (reference_no, prefix_order, filename)
+                KEY idx_remote_ref_order (reference_no, prefix_order, filename),
+                KEY idx_remote_kind_cid (attachment_kind, source_complaint_id, prefix_order, filename)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
         ");
+
+        // Upgrade existing v1 index table seamlessly if needed
+        $cols = $this->pdo->query("SHOW COLUMNS FROM remote_attachment_index")->fetchAll(PDO::FETCH_COLUMN);
+        if (!in_array('attachment_kind', $cols, true)) {
+            $this->pdo->exec("ALTER TABLE remote_attachment_index ADD COLUMN attachment_kind VARCHAR(20) NOT NULL DEFAULT 'citizen' AFTER reference_no");
+        }
+        if (!in_array('source_complaint_id', $cols, true)) {
+            $this->pdo->exec("ALTER TABLE remote_attachment_index ADD COLUMN source_complaint_id BIGINT UNSIGNED NULL DEFAULT NULL AFTER attachment_kind");
+            $this->pdo->exec("ALTER TABLE remote_attachment_index ADD KEY idx_remote_kind_cid (attachment_kind, source_complaint_id, prefix_order, filename)");
+        }
+
         $checked = true;
     }
 
@@ -136,7 +175,6 @@ final class RemoteAttachmentService
 
         $sharePath = $this->getSharePath();
 
-        // Check UNC host reachability via fast TCP port 445 probe before any SMB filesystem call
         if (preg_match('/^\\\\\\\\([^\\\\]+)\\\\/', $sharePath, $m)) {
             $host = $m[1];
             $cooldownFile = $this->getCooldownFile($host);
@@ -202,7 +240,7 @@ final class RemoteAttachmentService
 
     /**
      * Sync filename index from remote share in a single fast opendir/readdir pass (no file contents copied).
-     * Only verified <prefix><ref>.<ext> filenames are indexed.
+     * Indexes both citizen reference files and raw_complaints-verified closure files.
      */
     public function syncIndex(): array
     {
@@ -217,15 +255,38 @@ final class RemoteAttachmentService
             return ['ok' => false, 'indexed' => 0, 'message' => 'Unable to open remote proofs directory.'];
         }
 
+        // Load verified ComplaintID -> ComplaintReferenceNo map for resolving closure attachments
+        $rawIdToRef = [];
+        $rawStmt = $this->pdo->query(
+            'SELECT ComplaintID, ComplaintReferenceNo FROM raw_complaints WHERE ComplaintReferenceNo IS NOT NULL AND ComplaintReferenceNo <> ""'
+        );
+        while ($row = $rawStmt->fetch(PDO::FETCH_ASSOC)) {
+            $rawIdToRef[(int)$row['ComplaintID']] = (string)$row['ComplaintReferenceNo'];
+        }
+
         $entries = [];
+        $skippedUnmatchedClosure = 0;
+
         while (($f = readdir($dh)) !== false) {
             if ($f === '.' || $f === '..') {
                 continue;
             }
             $parsed = $this->parseVerifiedFilename($f);
-            if ($parsed !== null) {
-                $entries[$f] = $parsed;
+            if ($parsed === null) {
+                continue;
             }
+
+            if ($parsed['attachment_kind'] === 'closure') {
+                $cid = (int)$parsed['source_complaint_id'];
+                if (!isset($rawIdToRef[$cid])) {
+                    // Never attach closure files whose ComplaintID does not exist in raw_complaints
+                    $skippedUnmatchedClosure++;
+                    continue;
+                }
+                $parsed['reference_no'] = $rawIdToRef[$cid];
+            }
+
+            $entries[$f] = $parsed;
         }
         closedir($dh);
 
@@ -239,7 +300,6 @@ final class RemoteAttachmentService
             }
         }
 
-        // Remove stale entries no longer present on the remote share
         $toDelete = [];
         foreach ($existing as $fname) {
             if (!isset($entries[$fname])) {
@@ -248,13 +308,15 @@ final class RemoteAttachmentService
         }
 
         if ($toInsert) {
-            $sqlPrefix = 'INSERT IGNORE INTO remote_attachment_index (reference_no, prefix, prefix_order, filename, file_ext, mime_type, indexed_at) VALUES ';
+            $sqlPrefix = 'INSERT IGNORE INTO remote_attachment_index (reference_no, attachment_kind, source_complaint_id, prefix, prefix_order, filename, file_ext, mime_type, indexed_at) VALUES ';
             foreach (array_chunk($toInsert, 500) as $chunk) {
                 $placeholders = [];
                 $params = [];
                 foreach ($chunk as $item) {
-                    $placeholders[] = '(?, ?, ?, ?, ?, ?, NOW())';
+                    $placeholders[] = '(?, ?, ?, ?, ?, ?, ?, ?, NOW())';
                     $params[] = $item['reference_no'];
+                    $params[] = $item['attachment_kind'];
+                    $params[] = $item['source_complaint_id'];
                     $params[] = $item['prefix'];
                     $params[] = $item['prefix_order'];
                     $params[] = $item['filename'];
@@ -275,16 +337,17 @@ final class RemoteAttachmentService
         $this->recordLastSyncTimestamp();
 
         return [
-            'ok' => true,
-            'total_valid' => count($entries),
-            'inserted' => count($toInsert),
-            'removed' => count($toDelete),
+            'ok'                        => true,
+            'total_valid'               => count($entries),
+            'inserted'                  => count($toInsert),
+            'removed'                   => count($toDelete),
+            'skipped_unmatched_closure' => $skippedUnmatchedClosure,
         ];
     }
 
     private function getLastSyncFile(): string
     {
-        $safeKey = md5($this->getSharePath());
+        $safeKey = md5('v2|' . $this->getSharePath());
         return rtrim(sys_get_temp_dir(), "\\/") . DIRECTORY_SEPARATOR . 'sc_remote_att_sync_' . $safeKey . '.ts';
     }
 
@@ -294,7 +357,7 @@ final class RemoteAttachmentService
     }
 
     /**
-     * Check whether the index has already been populated and is within TTL.
+     * Check whether the index has already been populated (v2) and is within TTL.
      */
     private function ensureIndexReady(): bool
     {
@@ -302,13 +365,9 @@ final class RemoteAttachmentService
         $cnt = (int)$this->pdo->query('SELECT COUNT(*) FROM remote_attachment_index')->fetchColumn();
         $syncFile = $this->getLastSyncFile();
         $lastSyncTs = is_file($syncFile) ? (int)@file_get_contents($syncFile) : 0;
-        if ($lastSyncTs <= 0 && $cnt > 0) {
-            $maxIndexed = $this->pdo->query('SELECT MAX(indexed_at) FROM remote_attachment_index')->fetchColumn();
-            $lastSyncTs = $maxIndexed ? (int)strtotime((string)$maxIndexed) : 0;
-        }
         $ttl = max(60, (int)($this->config['index_ttl'] ?? 3600));
 
-        if ($cnt === 0 || (time() - $lastSyncTs) > $ttl) {
+        if ($cnt === 0 || $lastSyncTs <= 0 || (time() - $lastSyncTs) > $ttl) {
             if ($this->isRemoteReachable()) {
                 $res = $this->syncIndex();
                 return !empty($res['ok']);
@@ -318,7 +377,7 @@ final class RemoteAttachmentService
     }
 
     /**
-     * Probe exact verified filenames for a single reference when not found in index.
+     * Probe exact verified citizen reference filenames when index is empty.
      */
     private function probeExactReferenceFiles(string $referenceNo): array
     {
@@ -328,7 +387,6 @@ final class RemoteAttachmentService
 
         $sharePath = $this->getSharePath();
         $prefixes = $this->config['prefixes'] ?? ['one', 'two', 'third', 'Fouth'];
-        // Common historical extensions first
         $exts = ['jpg', 'png', 'jpeg', 'pdf', 'docx'];
         $found = [];
 
@@ -340,7 +398,7 @@ final class RemoteAttachmentService
                     $size = @filesize($fullPath);
                     if ($size !== false && $size > 0) {
                         $parsed = $this->parseVerifiedFilename($candidate);
-                        if ($parsed !== null) {
+                        if ($parsed !== null && $parsed['attachment_kind'] === 'citizen') {
                             $parsed['file_size'] = (int)$size;
                             $found[strtolower($candidate)] = $parsed;
                         }
@@ -353,22 +411,54 @@ final class RemoteAttachmentService
     }
 
     /**
-     * Retrieve verified remote attachments for a complaint, deduplicated against local attachments.
-     *
-     * @param array $complaint         Must include 'id' and 'reference_no'
-     * @param array $localAttachments  Existing rows from complaint_attachments
-     * @return array                   Normalized attachment entries ready to merge into UI
+     * Probe exact verified closure filenames using strictly raw_complaints.ComplaintID (never reference_no).
      */
-    public function getAttachmentsForComplaint(array $complaint, array $localAttachments = []): array
+    private function probeExactClosureFiles(int $complaintId): array
     {
-        if (!$this->isEnabled() || !$this->isVerifiedOriginalIctsComplaint($complaint)) {
+        if (!$this->isRemoteReachable() || $complaintId <= 0) {
             return [];
         }
 
-        $complaintId = (int)$complaint['id'];
-        $referenceNo = trim((string)$complaint['reference_no']);
+        $sharePath = $this->getSharePath();
+        $prefixes = ['one_closed_', 'one_closed_ ', 'two_closed_', 'two_closed_ '];
+        $exts = ['jpg', 'jpeg', 'png', 'pdf'];
+        $found = [];
 
-        // Build lowercase filename set of already-present local attachments to avoid duplicates
+        foreach ($prefixes as $prefix) {
+            foreach ($exts as $ext) {
+                $candidate = $prefix . $complaintId . '.' . $ext;
+                $fullPath = $sharePath . DIRECTORY_SEPARATOR . $candidate;
+                if (@is_file($fullPath)) {
+                    $size = @filesize($fullPath);
+                    if ($size !== false && $size > 0) {
+                        $parsed = $this->parseVerifiedFilename($candidate);
+                        if ($parsed !== null && $parsed['attachment_kind'] === 'closure') {
+                            $parsed['file_size'] = (int)$size;
+                            $found[strtolower($candidate)] = $parsed;
+                        }
+                    }
+                }
+            }
+        }
+
+        return array_values($found);
+    }
+
+    /**
+     * Hydrate candidate index/probe rows against local cache, deduplicating against existing local rows.
+     */
+    private function hydrateRemoteRows(
+        int $complaintId,
+        string $referenceNo,
+        array $rows,
+        array $localAttachments,
+        string $attachmentKind,
+        bool $allowDocuments
+    ): array {
+        if (!$rows) {
+            return [];
+        }
+
         $localNames = [];
         foreach ($localAttachments as $local) {
             $name = strtolower(trim((string)($local['original_name'] ?? '')));
@@ -377,35 +467,21 @@ final class RemoteAttachmentService
             }
         }
 
-        $indexReady = $this->ensureIndexReady();
-        $rows = [];
-
-        if ($indexReady) {
-            $stmt = $this->pdo->prepare(
-                'SELECT id, reference_no, prefix, prefix_order, filename, file_ext, mime_type, file_size
-                 FROM remote_attachment_index
-                 WHERE reference_no = ?
-                 ORDER BY prefix_order ASC, filename ASC'
-            );
-            $stmt->execute([$referenceNo]);
-            $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
-        } elseif ($this->isRemoteReachable()) {
-            // Index unavailable/empty -> probe only exact candidate filenames for this reference
-            $rows = $this->probeExactReferenceFiles($referenceNo);
-        }
-
-        if (!$rows) {
-            return [];
-        }
-
         $remoteReachable = null;
         $result = [];
         $seenNames = [];
 
         foreach ($rows as $row) {
             $filename = (string)$row['filename'];
-            $lowerName = strtolower($filename);
+            $mimeType = (string)$row['mime_type'];
+            $isImage = str_starts_with($mimeType, 'image/');
 
+            // Protect confidential closure documents (e.g. notices/phone lists in PDFs) from public views
+            if (!$allowDocuments && !$isImage) {
+                continue;
+            }
+
+            $lowerName = strtolower($filename);
             if (isset($localNames[$lowerName]) || isset($seenNames[$lowerName])) {
                 continue;
             }
@@ -424,7 +500,6 @@ final class RemoteAttachmentService
                     $remoteReachable = $this->isRemoteReachable();
                 }
                 if (!$remoteReachable) {
-                    // Remote server offline and this file isn't cached yet: skip cleanly without broken img or delay
                     continue;
                 }
                 $remoteFile = $this->resolveSafeRemoteFile($filename);
@@ -445,15 +520,17 @@ final class RemoteAttachmentService
             }
 
             $result[] = [
-                'id'           => 0,
-                'complaint_id' => $complaintId,
-                'reference_no' => $referenceNo,
-                'file_path'    => '',
-                'original_name'=> $filename,
-                'mime_type'    => (string)$row['mime_type'],
-                'file_size'    => $fileSize ?? 0,
-                'is_remote'    => true,
-                'is_cached'    => $hasCached,
+                'id'              => 0,
+                'complaint_id'    => $complaintId,
+                'reference_no'    => $referenceNo,
+                'file_path'       => '',
+                'original_name'   => $filename,
+                'mime_type'       => $mimeType,
+                'file_size'       => $fileSize ?? 0,
+                'is_remote'       => true,
+                'is_cached'       => $hasCached,
+                'attachment_kind' => $attachmentKind,
+                'public'          => $isImage || $attachmentKind === 'citizen',
             ];
         }
 
@@ -461,7 +538,70 @@ final class RemoteAttachmentService
     }
 
     /**
-     * Merge local and remote attachments without duplicates.
+     * Retrieve verified citizen/registration remote attachments matched strictly by original reference_no.
+     */
+    public function getAttachmentsForComplaint(array $complaint, array $localAttachments = []): array
+    {
+        if (!$this->isEnabled() || !$this->isVerifiedOriginalIctsComplaint($complaint)) {
+            return [];
+        }
+
+        $complaintId = (int)$complaint['id'];
+        $referenceNo = trim((string)$complaint['reference_no']);
+
+        $indexReady = $this->ensureIndexReady();
+        $rows = [];
+
+        if ($indexReady) {
+            $stmt = $this->pdo->prepare(
+                "SELECT id, reference_no, prefix, prefix_order, filename, file_ext, mime_type, file_size
+                 FROM remote_attachment_index
+                 WHERE attachment_kind = 'citizen' AND reference_no = ?
+                 ORDER BY prefix_order ASC, filename ASC"
+            );
+            $stmt->execute([$referenceNo]);
+            $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        } elseif ($this->isRemoteReachable()) {
+            $rows = $this->probeExactReferenceFiles($referenceNo);
+        }
+
+        return $this->hydrateRemoteRows($complaintId, $referenceNo, $rows, $localAttachments, 'citizen', true);
+    }
+
+    /**
+     * Retrieve verified closure evidence matched strictly by raw_complaints.ComplaintID.
+     * Public audiences receive verified closure photographs only (never confidential PDF notices).
+     */
+    public function getClosureAttachmentsForComplaint(array $complaint, array $localAttachments = [], bool $isStaff = false): array
+    {
+        if (!$this->isEnabled() || !$this->isVerifiedOriginalIctsComplaint($complaint)) {
+            return [];
+        }
+
+        $complaintId = (int)$complaint['id'];
+        $referenceNo = trim((string)$complaint['reference_no']);
+
+        $indexReady = $this->ensureIndexReady();
+        $rows = [];
+
+        if ($indexReady) {
+            $stmt = $this->pdo->prepare(
+                "SELECT id, reference_no, prefix, prefix_order, filename, file_ext, mime_type, file_size
+                 FROM remote_attachment_index
+                 WHERE attachment_kind = 'closure' AND source_complaint_id = ? AND reference_no = ?
+                 ORDER BY prefix_order ASC, filename ASC"
+            );
+            $stmt->execute([$complaintId, $referenceNo]);
+            $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        } elseif ($this->isRemoteReachable()) {
+            $rows = $this->probeExactClosureFiles($complaintId);
+        }
+
+        return $this->hydrateRemoteRows($complaintId, $referenceNo, $rows, $localAttachments, 'closure', $isStaff);
+    }
+
+    /**
+     * Merge local and citizen remote attachments without duplicates.
      */
     public function getCombinedAttachments(array $complaint, array $localAttachments): array
     {
@@ -472,18 +612,12 @@ final class RemoteAttachmentService
         return array_merge($localAttachments, $remote);
     }
 
-    /**
-     * Securely resolve cache path inside storage/cache/remote_attachments/{complaintId}/{filename}.
-     */
     public function getCacheFilePath(int $complaintId, string $filename): string
     {
         $safeName = basename($filename);
         return $this->getCacheDir() . DIRECTORY_SEPARATOR . $complaintId . DIRECTORY_SEPARATOR . $safeName;
     }
 
-    /**
-     * Strictly resolve a remote file path inside share_path without traversal or escape.
-     */
     public function resolveSafeRemoteFile(string $filename): ?string
     {
         if (!$this->isEnabled()) {
@@ -510,14 +644,12 @@ final class RemoteAttachmentService
 
     /**
      * Resolve and prepare a verified remote file for authorized download/inline viewing.
-     * Validates:
-     *   - Complaint is an original ICTS complaint
-     *   - Filename strictly parses as <prefix><exact_reference_no>.<allowed_ext>
-     *   - Serves from local cache if present, or streams/caches on-demand from remote share
-     *
-     * @return array|null ['path' => string, 'mime_type' => string, 'original_name' => string, 'file_size' => int]
+     * Enforces:
+     *   - Citizen files: numeric suffix === complaint.reference_no
+     *   - Closure files: numeric suffix === complaint.id (raw_complaints.ComplaintID)
+     *   - Public requests cannot retrieve non-image closure documents
      */
-    public function resolveForServing(array $complaint, string $requestedFilename): ?array
+    public function resolveForServing(array $complaint, string $requestedFilename, bool $isStaff = false): ?array
     {
         if (!$this->isEnabled() || !$this->isVerifiedOriginalIctsComplaint($complaint)) {
             return null;
@@ -528,17 +660,25 @@ final class RemoteAttachmentService
             return null;
         }
 
+        $complaintId = (int)$complaint['id'];
         $referenceNo = trim((string)($complaint['reference_no'] ?? ''));
-        if ($parsed['reference_no'] !== $referenceNo) {
-            // Strict guard against accessing another complaint's attachment
-            return null;
+
+        if ($parsed['attachment_kind'] === 'closure') {
+            if ((int)$parsed['source_complaint_id'] !== $complaintId) {
+                return null;
+            }
+            if (!$isStaff && !str_starts_with($parsed['mime_type'], 'image/')) {
+                return null;
+            }
+        } else {
+            if ($parsed['reference_no'] !== $referenceNo) {
+                return null;
+            }
         }
 
-        $complaintId = (int)$complaint['id'];
         $cacheEnabled = !empty($this->config['cache_enabled']);
         $cachePath = $this->getCacheFilePath($complaintId, $parsed['filename']);
 
-        // 1. Check local cache first (fast, works even if remote server goes offline)
         if ($cacheEnabled && is_file($cachePath) && filesize($cachePath) > 0) {
             $realCacheRoot = @realpath($this->getCacheDir());
             $realCacheFile = @realpath($cachePath);
@@ -552,7 +692,6 @@ final class RemoteAttachmentService
             }
         }
 
-        // 2. Otherwise verify remote availability and resolve file from share
         if (!$this->isRemoteReachable()) {
             return null;
         }
@@ -567,7 +706,6 @@ final class RemoteAttachmentService
             return null;
         }
 
-        // Validate image integrity for image types
         if (str_starts_with($parsed['mime_type'], 'image/')) {
             $imgInfo = @getimagesize($remoteFile);
             if ($imgInfo === false) {
@@ -575,7 +713,6 @@ final class RemoteAttachmentService
             }
         }
 
-        // 3. On-demand cache write (single file only) if caching enabled
         if ($cacheEnabled) {
             $cacheRoot = $this->getCacheDir();
             if (!is_dir($cacheRoot)) {
@@ -605,7 +742,6 @@ final class RemoteAttachmentService
             }
         }
 
-        // Fallback: stream directly from remote share if cache disabled or non-writable
         return [
             'path'          => $remoteFile,
             'mime_type'     => $parsed['mime_type'],

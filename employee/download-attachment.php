@@ -65,7 +65,7 @@ if (isset($_GET['remote'])) {
     }
 
     $remoteService = new RemoteAttachmentService(db());
-    $resolved = $remoteService->resolveForServing($complaint, $requestedFile);
+    $resolved = $remoteService->resolveForServing($complaint, $requestedFile, true);
     if (!$resolved) {
         http_response_code(404);
         exit('Attachment file not found.');

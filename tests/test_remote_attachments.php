@@ -27,7 +27,7 @@ $service = new RemoteAttachmentService($pdo);
 test_assert($service->isEnabled(), 'Remote attachment service is enabled');
 test_assert($service->isRemoteReachable(), 'Remote share \\\\192.168.0.7\\proofs is reachable from PHP CLI');
 
-// Valid filenames
+// Valid citizen filenames
 test_assert($service->parseVerifiedFilename('one10021.jpg')['reference_no'] === '10021', 'Parses one10021.jpg -> 10021');
 test_assert($service->parseVerifiedFilename('two10021.jpg')['reference_no'] === '10021', 'Parses two10021.jpg -> 10021');
 test_assert($service->parseVerifiedFilename('third10021.jpg')['reference_no'] === '10021', 'Parses third10021.jpg -> 10021');
@@ -35,14 +35,19 @@ test_assert($service->parseVerifiedFilename('Fouth10021.jpg')['reference_no'] ==
 test_assert($service->parseVerifiedFilename('one10000.png')['mime_type'] === 'image/png', 'Parses PNG mime type');
 test_assert($service->parseVerifiedFilename('one20237.pdf')['mime_type'] === 'application/pdf', 'Parses PDF mime type');
 
-// Rejected filenames (internal ComplaintIDs, traversal, unnumbered, bad extensions)
-test_assert($service->parseVerifiedFilename('two_closed_10236.jpeg') === null, 'Rejects two_closed_10236.jpeg (ComplaintID convention)');
-test_assert($service->parseVerifiedFilename('one_closed_ 317991.jpg') === null, 'Rejects one_closed_ 317991.jpg (ComplaintID convention)');
+// Valid closure filenames (matched strictly by source_complaint_id, never reference_no)
+$c1 = $service->parseVerifiedFilename('two_closed_10236.jpeg');
+test_assert($c1 !== null && $c1['attachment_kind'] === 'closure' && $c1['source_complaint_id'] === 10236 && $c1['reference_no'] === null, 'Parses two_closed_10236.jpeg as closure ComplaintID=10236');
+$c2 = $service->parseVerifiedFilename('one_closed_ 317991.jpg');
+test_assert($c2 !== null && $c2['attachment_kind'] === 'closure' && $c2['source_complaint_id'] === 317991 && $c2['reference_no'] === null, 'Parses one_closed_ 317991.jpg (with space) as closure ComplaintID=317991');
+
+// Rejected filenames (traversal, unnumbered, bad extensions)
 test_assert($service->parseVerifiedFilename('Fouth.jpg') === null, 'Rejects unnumbered Fouth.jpg');
 test_assert($service->parseVerifiedFilename('../one10021.jpg') === null, 'Rejects path traversal ../one10021.jpg');
 test_assert($service->parseVerifiedFilename('..\\one10021.jpg') === null, 'Rejects backslash traversal');
 test_assert($service->parseVerifiedFilename("one10021.jpg\0.png") === null, 'Rejects null-byte injection');
 test_assert($service->parseVerifiedFilename('one10021.php') === null, 'Rejects disallowed .php extension');
+test_assert($service->parseVerifiedFilename('one_closed_ 340806.heic') === null, 'Rejects unsupported .heic extension');
 
 echo "\n=== 2. Target References 10021, 10050, 10175 Deduplication & Retrieval ===\n";
 foreach (['10021', '10050', '10175'] as $ref) {
@@ -82,6 +87,35 @@ if ($c1002) {
     $badPartial = array_filter($rem1002, static fn($x) => str_contains($x['original_name'], '10021'));
     test_assert(count($badPartial) === 0, 'Ref 1002 never matches 10021 partial filename');
 }
+
+echo "\n=== 3b. Historical Closure Attachments (ComplaintID Resolution & Collision Guards) ===\n";
+// Ref 437 has ComplaintID 10236 -> should retrieve one_closed_10236.jpeg and two_closed_10236.jpeg
+$c437 = $pdo->query("SELECT id, reference_no FROM complaints WHERE reference_no = '437' AND is_deleted = 0 LIMIT 1")->fetch(PDO::FETCH_ASSOC);
+$closure437 = $service->getClosureAttachmentsForComplaint($c437, [], false);
+$names437 = array_map(static fn($x) => $x['original_name'], $closure437);
+sort($names437);
+test_assert($names437 === ['one_closed_10236.jpeg', 'two_closed_10236.jpeg'], 'Complaint 437 (ID 10236) retrieves both closure photos: ' . implode(', ', $names437));
+
+// Colliding Ref 10236 (ComplaintID 340889) MUST NEVER receive two_closed_10236.jpeg or one_closed_10236.jpeg
+$cRef10236 = $pdo->query("SELECT id, reference_no FROM complaints WHERE reference_no = '10236' AND is_deleted = 0 LIMIT 1")->fetch(PDO::FETCH_ASSOC);
+$closureRef10236 = $service->getClosureAttachmentsForComplaint($cRef10236, [], true);
+$badCollide = array_filter($closureRef10236, static fn($x) => str_contains($x['original_name'], '10236'));
+test_assert(count($badCollide) === 0, 'Ref 10236 (ID 340889) never receives 10236 ComplaintID closure files');
+test_assert($service->resolveForServing($cRef10236, 'two_closed_10236.jpeg', true) === null, 'resolveForServing blocks two_closed_10236.jpeg on Ref 10236');
+
+// Multiple closure files with spacing variant (ComplaintID 360724)
+$c360724 = $pdo->query("SELECT id, reference_no FROM complaints WHERE id = 360724 AND is_deleted = 0 LIMIT 1")->fetch(PDO::FETCH_ASSOC);
+$closure360724 = $service->getClosureAttachmentsForComplaint($c360724, [], false);
+$names360724 = array_map(static fn($x) => $x['original_name'], $closure360724);
+sort($names360724);
+test_assert($names360724 === ['one_closed_ 360724.jpg', 'one_closed_360724.jpg', 'two_closed_360724.jpg'], 'ID 360724 preserves all 3 distinct closure photos');
+
+// Confidential PDF guard: ID 340127 (Ref 9477) has one_closed_ 340127.pdf (notice + phone list)
+$c340127 = $pdo->query("SELECT id, reference_no FROM complaints WHERE id = 340127 AND is_deleted = 0 LIMIT 1")->fetch(PDO::FETCH_ASSOC);
+test_assert(count($service->getClosureAttachmentsForComplaint($c340127, [], false)) === 0, 'Public closure query hides PDF documents (ID 340127)');
+test_assert($service->resolveForServing($c340127, 'one_closed_ 340127.pdf', false) === null, 'Public resolveForServing blocks closure PDF (ID 340127)');
+$staffClosure340127 = $service->getClosureAttachmentsForComplaint($c340127, [], true);
+test_assert(count($staffClosure340127) === 1 && $staffClosure340127[0]['original_name'] === 'one_closed_ 340127.pdf', 'Staff closure query sees one_closed_ 340127.pdf');
 
 echo "\n=== 4. Remote Server Unavailable Fallback & Performance Test ===\n";
 $offlineService = new RemoteAttachmentService($pdo, [
@@ -196,6 +230,29 @@ if ($adminUser && $assignedOfficerUser && $otherOfficerUser) {
 
     $otherDl = $httpFetch("{$baseUrl}/employee/download-attachment.php?remote=1&complaint_id=340674&file=third10021.jpg", "PHPSESSID={$officerSid}");
     test_assert($otherDl['status'] === 403, 'Unauthorized unrelated Field Officer receives HTTP 403 on employee/download-attachment.php');
+
+    // Public vs Staff UI & downloads for Closure Evidence
+    $pub386 = $httpFetch("{$baseUrl}/complaint-view.php?reference_no=386");
+    test_assert($pub386['status'] === 200 && strpos($pub386['body'], 'Action Taken – Closure Evidence') !== false && strpos($pub386['body'], 'one_closed_10185.jpg') !== false, 'Public view for ref 386 displays Action Taken – Closure Evidence with one_closed_10185.jpg');
+    $pubClosureDl = $httpFetch("{$baseUrl}/download-attachment.php?remote=1&complaint_id=10185&file=one_closed_10185.jpg&view=inline");
+    test_assert($pubClosureDl['status'] === 200 && stripos($pubClosureDl['headers'], 'Content-Type: image/jpeg') !== false, 'Public download serves closure photo one_closed_10185.jpg (HTTP 200)');
+
+    $pub437 = $httpFetch("{$baseUrl}/complaint-view.php?reference_no=437");
+    test_assert($pub437['status'] === 200 && strpos($pub437['body'], 'Action Taken – Closure Evidence') !== false && strpos($pub437['body'], 'one_closed_10236.jpeg') !== false && strpos($pub437['body'], 'two_closed_10236.jpeg') !== false, 'Public view for ref 437 displays both closure photos');
+
+    $pubRef10236 = $httpFetch("{$baseUrl}/complaint-view.php?reference_no=10236");
+    test_assert($pubRef10236['status'] === 200 && strpos($pubRef10236['body'], 'two_closed_10236.jpeg') === false && strpos($pubRef10236['body'], 'one_closed_10236.jpeg') === false, 'Public view for ref 10236 never shows ID=10236 closure photos');
+
+    // Public vs Staff confidential closure PDF test (Ref 9477 / ID 340127)
+    $pub9477 = $httpFetch("{$baseUrl}/complaint-view.php?reference_no=9477");
+    test_assert($pub9477['status'] === 200 && strpos($pub9477['body'], 'one_closed_ 340127.pdf') === false, 'Public view for ref 9477 hides confidential closure PDF');
+    $pubPdfDl = $httpFetch("{$baseUrl}/download-attachment.php?remote=1&complaint_id=340127&file=" . rawurlencode('one_closed_ 340127.pdf'));
+    test_assert($pubPdfDl['status'] === 404, 'Public download blocks confidential closure PDF (HTTP 404)');
+
+    $adminPdfView = $httpFetch("{$baseUrl}/employee/complaint-view.php?id=340127", "PHPSESSID={$adminSid}");
+    test_assert($adminPdfView['status'] === 200 && strpos($adminPdfView['body'], 'Action Taken – Closure Evidence') !== false && strpos($adminPdfView['body'], 'one_closed_ 340127.pdf') !== false, 'Authenticated Admin sees closure PDF in Action Taken – Closure Evidence');
+    $adminPdfDl = $httpFetch("{$baseUrl}/employee/download-attachment.php?remote=1&complaint_id=340127&file=" . rawurlencode('one_closed_ 340127.pdf'), "PHPSESSID={$adminSid}");
+    test_assert($adminPdfDl['status'] === 200 && stripos($adminPdfDl['headers'], 'Content-Type: application/pdf') !== false, 'Authenticated Admin can download closure PDF (HTTP 200)');
 
     @unlink($sessDir . DIRECTORY_SEPARATOR . 'sess_' . $adminSid);
     @unlink($sessDir . DIRECTORY_SEPARATOR . 'sess_' . $assignedSid);

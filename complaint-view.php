@@ -158,6 +158,7 @@ $remoteAttachments = $remoteAttachmentService->getAttachmentsForComplaint($compl
 if ($remoteAttachments) {
     $attachments = array_merge($attachments, $remoteAttachments);
 }
+$closureAttachments = $remoteAttachmentService->getClosureAttachmentsForComplaint($complaint, $rawLocalAttachments, false);
 
 $feedbackStmt = $pdo->prepare('SELECT rating, feedback_text FROM feedback WHERE complaint_id = ? LIMIT 1');
 $feedbackStmt->execute([$complaint['id']]);
