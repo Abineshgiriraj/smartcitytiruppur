@@ -18,14 +18,15 @@ function current_user(): ?array
     }
 
     $stmt = db()->prepare(
-        'SELECT id, full_name, email, mobile_no, role, department_id, zone_id, ward_id, is_active, last_login_at
-         FROM users WHERE id = ? LIMIT 1'
+        "SELECT id, full_name, email, mobile_no, role, department_id, zone_id, ward_id, is_active, last_login_at, (SELECT COALESCE(MAX(al.id), 0) FROM audit_logs al WHERE al.entity_type = 'user' AND al.entity_id = users.id AND al.action = 'officer_login_contact_changed') AS contact_epoch
+         FROM users WHERE id = ? LIMIT 1"
     );
     $stmt->execute([(int) $userId]);
     $record = $stmt->fetch();
 
-    if (!$record || !(int) $record['is_active']) {
-        unset($_SESSION['user_id']);
+    if (!$record || !(int) $record['is_active'] ||
+        (string)($record['contact_epoch'] ?? '0') !== (string)($_SESSION['contact_epoch'] ?? '0')) {
+        unset($_SESSION['user_id'], $_SESSION['contact_epoch']);
         $cachedId = null;
         $user = null;
         return null;
@@ -117,14 +118,14 @@ function login_user(string $identifier, string $password): bool
     $identifier = trim($identifier);
     if (filter_var($identifier, FILTER_VALIDATE_EMAIL)) {
         $stmt = db()->prepare(
-            'SELECT id, password_hash, is_active FROM users WHERE email = ? LIMIT 1'
+            "SELECT id, password_hash, is_active, (SELECT COALESCE(MAX(al.id), 0) FROM audit_logs al WHERE al.entity_type = 'user' AND al.entity_id = users.id AND al.action = 'officer_login_contact_changed') AS contact_epoch FROM users WHERE email = ? LIMIT 1"
         );
         $stmt->execute([strtolower($identifier)]);
     } else {
         $cleanMobile = normalize_mobile($identifier);
         if (!preg_match('/^[6-9][0-9]{9}$/D', $cleanMobile)) return false;
         $stmt = db()->prepare(
-            'SELECT id, password_hash, is_active FROM users WHERE mobile_no = ? LIMIT 2'
+            "SELECT id, password_hash, is_active, (SELECT COALESCE(MAX(al.id), 0) FROM audit_logs al WHERE al.entity_type = 'user' AND al.entity_id = users.id AND al.action = 'officer_login_contact_changed') AS contact_epoch FROM users WHERE mobile_no = ? LIMIT 2"
         );
         $stmt->execute([$cleanMobile]);
         $matches=$stmt->fetchAll(PDO::FETCH_ASSOC);
@@ -145,6 +146,7 @@ function login_user(string $identifier, string $password): bool
         session_regenerate_id(true);
     }
     $_SESSION['user_id'] = (int) $user['id'];
+    $_SESSION['contact_epoch'] = (string)$user['contact_epoch'];
 
     db()->prepare('UPDATE users SET last_login_at = NOW() WHERE id = ?')
         ->execute([(int) $user['id']]);
@@ -168,7 +170,7 @@ function login_user_by_otp(string $mobile, string $otp): array
     }
 
     $stmt = db()->prepare(
-        'SELECT id, full_name, email, is_active FROM users WHERE mobile_no = ? LIMIT 2'
+        "SELECT id, full_name, email, is_active, (SELECT COALESCE(MAX(al.id), 0) FROM audit_logs al WHERE al.entity_type = 'user' AND al.entity_id = users.id AND al.action = 'officer_login_contact_changed') AS contact_epoch FROM users WHERE mobile_no = ? LIMIT 2"
     );
     $stmt->execute([$mobile]);
     $matches = $stmt->fetchAll(PDO::FETCH_ASSOC);
@@ -226,6 +228,7 @@ function login_user_by_otp(string $mobile, string $otp): array
         session_regenerate_id(true);
     }
     $_SESSION['user_id'] = (int)$user['id'];
+    $_SESSION['contact_epoch'] = (string)$user['contact_epoch'];
 
     db()->prepare('UPDATE users SET last_login_at = NOW() WHERE id = ?')
         ->execute([(int)$user['id']]);

@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/../includes/bootstrap.php';
 require_once __DIR__ . '/../includes/officer-reconciliation.php';
+require_once __DIR__ . '/../includes/officer-login-contacts.php';
 
 $currentUser = require_roles(['Super Admin', 'Admin']);
 require_permission('users.view');
@@ -160,6 +161,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $pdo->commit();
             audit_log((int)$currentUser['id'], 'user_created', 'user', $newUserId, ['role' => $data['role'], 'mobile_no' => $data['mobile_no']]);
             flash('success', "Account for '{$data['full_name']}' created successfully." . ($data['officer_id'] > 0 ? " Linked to Officer #{$data['officer_id']}." : ""));
+        } elseif ($action === 'edit_officer_contacts') {
+            edit_officer_login_contacts($pdo, $currentUser, $_POST);
+            flash('success', 'Officer login details saved. Existing officer assignments are unchanged.');
         } elseif ($action === 'edit_user') {
             if (!$isSuperAdmin) {
                 throw new RuntimeException('Only a Super Administrator can edit login accounts.');
@@ -829,6 +833,7 @@ include __DIR__ . '/../includes/employee-header.php';
                                     <td class="text-end text-nowrap">
                                         <?php
                                             $isSelfRow = ((int)$row['id'] === (int)$currentUser['id']);
+                                            $canContactEdit = in_array($row['role'], ['Field Officer', 'Officer'], true) && can_access_permission($currentUser, 'users.manage');
                                             $canEditRow = $isSuperAdmin;
                                             $canDeleteRow = $isSuperAdmin && !$isSelfRow;
                                             $linkedOfficerLabel = $row['linked_officer_id']
@@ -836,6 +841,16 @@ include __DIR__ . '/../includes/employee-header.php';
                                                 : '';
                                         ?>
                                         <div class="d-inline-flex gap-1 justify-content-end align-items-center">
+                                            <?php if ($canContactEdit): ?>
+                                                <button type="button" class="btn btn-sm btn-outline-primary"
+                                                        data-user-id="<?php echo (int)$row['id']; ?>"
+                                                        data-full-name="<?php echo e($row['full_name']); ?>"
+                                                        data-mobile="<?php echo e($row['mobile_no'] ?? ''); ?>"
+                                                        data-email="<?php echo e($row['email'] ?? ''); ?>"
+                                                        onclick="openOfficerContactModal(this)">
+                                                    <i class="bi bi-pencil-square me-1"></i>Edit
+                                                </button>
+                                            <?php endif; ?>
                                             <?php if ($canEditRow): ?>
                                                 <button type="button"
                                                         class="btn btn-sm btn-outline-primary"
@@ -853,7 +868,7 @@ include __DIR__ . '/../includes/employee-header.php';
                                                         data-officer-label="<?php echo e($linkedOfficerLabel); ?>"
                                                         data-is-self="<?php echo $isSelfRow ? '1' : '0'; ?>"
                                                         onclick="openEditUserModal(this)">
-                                                    <i class="bi bi-pencil-square me-1"></i>Edit
+                                                    <i class="bi bi-gear me-1"></i><?php echo $canContactEdit ? 'Manage' : 'Edit'; ?>
                                                 </button>
                                             <?php endif; ?>
                                             <?php if (!$isSelfRow): ?>
@@ -892,6 +907,54 @@ include __DIR__ . '/../includes/employee-header.php';
         </div>
     </div>
 </div>
+
+<?php if (can_access_permission($currentUser, 'users.manage')): ?>
+<div class="modal fade" id="officerContactModal" tabindex="-1" aria-labelledby="officerContactTitle" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow">
+            <form method="post" autocomplete="off">
+                <?php echo csrf_field(); ?>
+                <input type="hidden" name="action" value="edit_officer_contacts">
+                <input type="hidden" name="user_id" id="contactUserId">
+                <input type="hidden" name="return_role_filter" value="<?php echo e($userFilterRole); ?>">
+                <input type="hidden" name="return_user_search" value="<?php echo e($userSearch); ?>">
+                <div class="modal-header bg-primary text-white">
+                    <h5 class="modal-title fw-bold" id="officerContactTitle">Edit Officer Login Account</h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="mb-3">
+                        <label class="form-label" for="contactFullName">Officer name</label>
+                        <input class="form-control" name="full_name" id="contactFullName" maxlength="150" required>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label" for="contactMobile">Mobile number</label>
+                        <input type="tel" class="form-control" name="mobile_no" id="contactMobile" inputmode="numeric" maxlength="10" pattern="[6-9][0-9]{9}" required>
+                        <div class="form-text">Changing this number changes the officer's login number.</div>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label" for="contactEmail">Email (optional)</label>
+                        <input type="email" class="form-control" name="email" id="contactEmail" maxlength="250">
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label" for="contactAdminPassword">Your administrator password</label>
+                        <input type="password" class="form-control" name="admin_password" id="contactAdminPassword" autocomplete="current-password" required>
+                    </div>
+                    <div class="form-check mb-3">
+                        <input class="form-check-input" type="checkbox" name="verified_contact" value="1" id="contactVerified">
+                        <label class="form-check-label" for="contactVerified">I have independently verified any changed login contact with the officer.</label>
+                    </div>
+                    <div class="alert alert-light border small mb-0">Officer ID, role, scope, assignments and complaint history are unchanged. Changing login contact ends existing sessions and expires pending login OTPs. No verification SMS is sent by this form.</div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-primary"><i class="bi bi-check2-circle me-1"></i>Save Changes</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+<?php endif; ?>
 
 <?php if ($isSuperAdmin): ?>
 <!-- ============================================================= -->
@@ -1627,6 +1690,17 @@ function handleEditRoleChange() {
     if (!roleEl || !officerGroup) return;
     const isOfficer = (roleEl.value === 'Field Officer' || roleEl.value === 'Officer');
     officerGroup.style.display = isOfficer ? 'block' : 'none';
+}
+
+function openOfficerContactModal(btn) {
+    const d = btn.dataset;
+    document.getElementById('contactUserId').value = d.userId || '';
+    document.getElementById('contactFullName').value = d.fullName || '';
+    document.getElementById('contactMobile').value = (d.mobile || '').replace(/[^0-9]/g, '').slice(-10);
+    document.getElementById('contactEmail').value = d.email || '';
+    document.getElementById('contactAdminPassword').value = '';
+    document.getElementById('contactVerified').checked = false;
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('officerContactModal')).show();
 }
 
 function openEditUserModal(btn) {
