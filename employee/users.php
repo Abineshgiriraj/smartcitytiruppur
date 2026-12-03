@@ -739,14 +739,14 @@ include __DIR__ . '/../includes/employee-header.php';
                                                 : '';
                                         ?>
                                         <div class="d-inline-flex gap-1 justify-content-end align-items-center">
-                                            <?php if ($canContactEdit): ?>
+                                            <?php if ($canContactEdit && !$canEditRow): ?>
                                                 <button type="button" class="btn btn-sm btn-outline-primary"
                                                         data-user-id="<?php echo (int)$row['id']; ?>"
                                                         data-full-name="<?php echo e($row['full_name']); ?>"
                                                         data-mobile="<?php echo e($row['mobile_no'] ?? ''); ?>"
                                                         data-email="<?php echo e($row['email'] ?? ''); ?>"
                                                         onclick="openOfficerContactModal(this)">
-                                                    <i class="bi bi-pencil-square me-1"></i>Edit
+                                                    <i class="bi bi-gear me-1"></i>Manage
                                                 </button>
                                             <?php endif; ?>
                                             <?php if ($canEditRow): ?>
@@ -766,7 +766,7 @@ include __DIR__ . '/../includes/employee-header.php';
                                                         data-officer-label="<?php echo e($linkedOfficerLabel); ?>"
                                                         data-is-self="<?php echo $isSelfRow ? '1' : '0'; ?>"
                                                         onclick="openEditUserModal(this)">
-                                                    <i class="bi bi-gear me-1"></i><?php echo $canContactEdit ? 'Manage' : 'Edit'; ?>
+                                                    <i class="bi bi-gear me-1"></i>Manage
                                                 </button>
                                             <?php endif; ?>
                                             <?php if (!$isSelfRow): ?>
