@@ -1,8 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__ . '/../includes/bootstrap.php';
-$user = require_roles(['Super Admin','Admin','Commissioner','Department Head']);
-require_permission('escalation.view');
+$user = require_permission('escalation.view');
 $pageTitle = 'Escalation Monitor';
 $departmentScope = $user['role'] === 'Department Head' ? (int)($user['department_id'] ?? 0) : null;
 
@@ -52,7 +51,7 @@ include __DIR__ . '/../includes/employee-header.php';
   <div><span class="admin-eyebrow">Workflow Monitoring</span><h1 class="fw-bold mb-1">Escalation Monitor</h1><p>Inspect overdue complaints and recorded escalation events.</p></div>
   <?php if (in_array($user['role'],['Super Admin','Admin'],true)): ?><a class="btn btn-outline-primary" href="<?php echo e(url('employee/masters.php?section=allocations')); ?>">Allocation Rules <i class="bi bi-arrow-right ms-1"></i></a><?php endif; ?>
 </div>
-<div class="alert alert-warning border-0"><i class="bi bi-shield-exclamation me-2"></i><strong>Read-only monitor.</strong> Viewing this page does not execute escalation. Automatic scheduling remains disabled until officer responsibilities and later stages are verified.</div>
+<div class="alert alert-warning border-0"><i class="bi bi-shield-exclamation me-2"></i><strong>Read-only monitor.</strong> Viewing this page does not execute escalation. Automatic escalation scheduling is managed separately by the server.</div>
 <div class="row g-3 mb-4">
   <div class="col-xl-7"><div class="card p-4 h-100">
     <h2 class="admin-panel-heading">Stage Configuration</h2><p class="admin-panel-subtitle">Active category-level escalation records</p>

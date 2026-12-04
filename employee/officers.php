@@ -1,8 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__ . '/../includes/bootstrap.php';
-$user = require_roles(['Super Admin','Admin','Commissioner','Department Head']);
-require_permission('officers.view');
+$user = require_permission('officers.view');
 $pageTitle = 'Officer Directory';
 $search = trim((string)($_GET['q'] ?? ''));
 $search = mb_substr($search, 0, 100);
@@ -15,6 +14,12 @@ if ($search !== '') {
 if ($user['role'] === 'Department Head') {
     $where[] = 'EXISTS (SELECT 1 FROM officer_department_map m WHERE m.officer_id=o.id AND m.department_id=?)';
     $params[] = (int)($user['department_id'] ?? 0);
+} elseif ($user['role'] === 'Zone Officer') {
+    $where[] = 'EXISTS (SELECT 1 FROM officer_ward_map m JOIN wards w ON w.id=m.ward_id AND w.is_active=1 WHERE m.officer_id=o.id AND w.zone_id=?)';
+    $params[] = (int)($user['zone_id'] ?? 0);
+} elseif ($user['role'] === 'Ward Officer') {
+    $where[] = 'EXISTS (SELECT 1 FROM officer_ward_map m JOIN wards w ON w.id=m.ward_id AND w.is_active=1 WHERE m.officer_id=o.id AND w.id=?)';
+    $params[] = (int)($user['ward_id'] ?? 0);
 }
 $statement = db()->prepare(
     'SELECT o.id,o.officer_name,o.designation,o.is_active,

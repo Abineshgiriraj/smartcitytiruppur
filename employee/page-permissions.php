@@ -12,6 +12,7 @@ if (!in_array($selectedRole, $roles, true)) $selectedRole = 'Department Head';
 $canEdit = can_access_permission($user, 'roles.manage') && $user['role'] === 'Super Admin';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    require_roles(['Super Admin']);
     require_permission('roles.manage');
     verify_csrf();
     $formRole = (string)($_POST['role'] ?? '');
@@ -48,8 +49,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $grants = [];
             foreach ($catalog as $permission => $label) {
                 $key = str_replace('.', '__', $permission);
-                // Never grant a permission beyond the existing PHP role authorization.
-                $grants[$permission] = baseline_permission($formRole, $permission)
+                // Only reviewed grants can be enabled; forged protected keys are denied.
+                $grants[$permission] = role_permission_grantable($formRole, $permission)
                     && array_key_exists($key, $posted)
                     && (string)$posted[$key] === '1';
             }
@@ -72,8 +73,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         audit_log((int)$user['id'], 'role_page_permissions_' . $action, 'role', null, [
             'target_role' => $formRole,
             'action' => $action,
+            'permissions' => $action === 'save' ? $grants : null,
         ]);
-        flash('success', $action === 'reset' ? 'Role restored to baseline permissions.' : 'Role restrictions saved.');
+        flash('success', $action === 'reset' ? 'Role restored to baseline permissions.' : 'Role permissions saved.');
     } catch (Throwable $error) {
         if (isset($pdo) && $pdo->inTransaction()) $pdo->rollBack();
         flash('danger', APP_ENV === 'local' ? $error->getMessage() : 'Unable to save permissions.');
@@ -91,16 +93,16 @@ include __DIR__ . '/../includes/employee-header.php';
   <div>
     <span class="admin-eyebrow">ICTS Administration / Access Controls</span>
     <h1 class="fw-bold mb-1">Role Page Mapper</h1>
-    <p>Review page access for every role. Only Super Admin can apply additional restrictions.</p>
+    <p>Review and change role access. Only Super Admin can save permissions.</p>
   </div>
   <a class="btn btn-outline-secondary" href="<?php echo e(url('employee/master-control.php?tab=roles')); ?>">
     <i class="bi bi-arrow-left me-1"></i> Master Overview
   </a>
 </div>
 <div class="alert alert-info border-0 small">
-  <strong>Security model:</strong> These settings can deny existing access, but never grant privileges or expand
-  department, zone, ward or officer visibility. Super Admin is always allowed, for recovery.
-  All changes are logged to the existing audit trail.
+  <strong>Security model:</strong> Super Admin may grant or revoke reviewed permissions, including optional read-only pages.
+  Protected administrative actions and existing data-scope boundaries cannot be overridden.
+  Staff Activity &amp; Performance remains Super Admin-only. Changes are logged to the audit trail.
 </div>
 <?php if ($invalidMatrix): ?>
   <div class="alert alert-danger">Permission settings could not be read. Non-Super-Admin access is denied until the configuration is repaired.</div>
@@ -118,7 +120,7 @@ include __DIR__ . '/../includes/employee-header.php';
     <div class="col-auto"><button type="submit" class="btn btn-outline-primary">View Permissions</button></div>
     <div class="col-12 text-muted small mt-2">
       <?php echo $selectedRole === 'Super Admin' ? 'Super Admin has fixed full access.' :
-          ($configured ? 'Customized restrictions are active for this role.' : 'Using existing role defaults (no custom restrictions).'); ?>
+          ($configured ? 'Customized permissions are active for this role.' : 'Using existing role defaults (no custom permissions).'); ?>
     </div>
   </form>
 </div>
@@ -135,22 +137,24 @@ include __DIR__ . '/../includes/employee-header.php';
   </div>
   <div class="table-responsive">
     <table class="table table-hover align-middle mb-0">
-      <thead><tr><th>Page / Action</th><th>Base Role Allowed</th><th>Effective Access</th><th><?php echo $canEdit ? 'Allowed after save' : 'Editable by Super Admin only'; ?></th></tr></thead>
+      <thead><tr><th>Page / Action</th><th>Default Access</th><th>Grant Availability</th><th>Effective Access</th><th><?php echo $canEdit ? 'Allowed after save' : 'Editable by Super Admin only'; ?></th></tr></thead>
       <tbody>
       <?php foreach ($catalog as $permission => $label): ?>
         <?php
           $baseline = baseline_permission($selectedRole, $permission);
+          $grantable = role_permission_grantable($selectedRole, $permission);
           $effective = can_access_permission(['role' => $selectedRole], $permission);
           $checked = $selectedRole === 'Super Admin' ? true : ($configured ? $effective : $baseline);
         ?>
         <tr>
           <td><strong><?php echo e($label); ?></strong><div class="small text-muted"><?php echo e($permission); ?></div></td>
           <td><?php echo $baseline ? '<span class="text-success">Yes</span>' : '<span class="text-muted">No</span>'; ?></td>
+          <td><?php echo $grantable ? ($baseline ? '<span class="text-success">Default</span>' : '<span class="text-primary">Optional grant</span>') : '<span class="text-muted">Protected</span>'; ?></td>
           <td><?php echo $effective ? '<span class="badge text-bg-success">Allowed</span>' : '<span class="badge text-bg-secondary">Denied</span>'; ?></td>
           <td>
             <input class="form-check-input" type="checkbox" name="access[<?php echo e(str_replace('.', '__', $permission)); ?>]"
                    value="1"<?php echo $checked ? ' checked' : ''; ?>
-                   <?php echo (!$canEdit || !$baseline || $selectedRole === 'Super Admin' || $invalidMatrix) ? ' disabled' : ''; ?>
+                   <?php echo (!$canEdit || !$grantable || $selectedRole === 'Super Admin' || $invalidMatrix) ? ' disabled' : ''; ?>
                    aria-label="<?php echo e($label); ?>">
           </td>
         </tr>
@@ -160,7 +164,7 @@ include __DIR__ . '/../includes/employee-header.php';
   </div>
   <?php if ($canEdit && $selectedRole !== 'Super Admin' && !$invalidMatrix): ?>
     <div class="d-flex flex-wrap gap-2 mt-4">
-      <button class="btn btn-primary" type="submit"><i class="bi bi-shield-check me-1"></i> Save restrictions for <?php echo e($selectedRole); ?></button>
+      <button class="btn btn-primary" type="submit"><i class="bi bi-shield-check me-1"></i> Save permissions for <?php echo e($selectedRole); ?></button>
       <button class="btn btn-outline-secondary" type="submit" name="action" value="reset"
               onclick="return confirm('Reset this role to its original PHP permissions?')">Restore role defaults</button>
     </div>
@@ -171,6 +175,6 @@ include __DIR__ . '/../includes/employee-header.php';
 </div>
 <p class="text-muted small mt-3">
   The permission mapper applies to the Core PHP employee pages that have been integrated with the new permission gate.
-  Existing role checks and complaint data-scope filters remain in force. Public pages and third-party apps are not controlled by this panel.
+  Reviewed optional grants are enforced by the corresponding destination pages and sidebar. Other role checks and complaint data-scope filters remain in force. Public pages and third-party apps are not controlled by this panel.
 </p>
 <?php include __DIR__ . '/../includes/employee-footer.php'; ?>

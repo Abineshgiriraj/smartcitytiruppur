@@ -48,8 +48,8 @@ function employee_navigation(array $user): array
         ['complaint-centre.php?view=repeated','Potential repeats','complaints.view',[]],
     ]);
     $add('Complaint Management','escalation','Escalation Centre','bi-diagram-3-fill',[
-        ['escalation-reports.php','Escalation reports','escalation.view',$manager],
-        ['escalation.php','Overdue monitor','escalation.view',$manager],
+        ['escalation-reports.php','Escalation reports','escalation.view',[]],
+        ['escalation.php','Overdue monitor','escalation.view',[]],
         ['escalation-audit.php','Configuration audit','masters.view',$admin],
     ]);
     $add('Complaint Management','allocation','Allocation & Review','bi-shuffle',[
@@ -73,7 +73,7 @@ function employee_navigation(array $user): array
         ['staff-performance.php','Staff activity and performance',null,['Super Admin']],
     ]);
     $add('Administration','officers','Officer Management','bi-people',[
-        ['officers.php','Officer directory','officers.view',$manager],
+        ['officers.php','Officer directory','officers.view',[]],
         ['masters.php?section=officers','Officer master','masters.view',$admin],
         ['masters.php?section=mappings','Officer mapping','masters.view',$admin],
         ['user-mapping-details.php','Mapping details','masters.view',$admin],

@@ -295,8 +295,8 @@ function can_manage_all_complaints(array $user): bool
 
 
 /**
- * Role Page Mapper: this is a restrictive layer over the existing role and
- * department/ward checks, never a grant beyond baseline permissions.
+ * Role Page Mapper: role defaults plus explicit, reviewed opt-in permissions.
+ * Privileged actions and existing department/zone/ward boundaries remain protected.
  */
 function permission_catalog(): array
 {
@@ -354,6 +354,24 @@ function baseline_permission(string $role, string $permission): bool
 }
 
 /**
+ * A grant ceiling, separate from the default role permissions.
+ * Do not extend this list without reviewing the destination routes and data scope.
+ */
+function role_permission_grantable(string $role, string $permission): bool
+{
+    if (baseline_permission($role, $permission)) return true;
+    // Citywide intake/report roles already have citywide complaint visibility.
+    if (in_array($role, ['Call Centre', 'Report User'], true)) {
+        return in_array($permission, ['officers.view', 'escalation.view'], true);
+    }
+    // Directory only: the destination applies ward or zone scoping.
+    if (in_array($role, ['Zone Officer', 'Ward Officer'], true)) {
+        return $permission === 'officers.view';
+    }
+    return false;
+}
+
+/**
  * null: no customized settings (baseline applies)
  * ['invalid'=>true]: malformed or unavailable configuration; deny non-Super-Admin.
  */
@@ -385,12 +403,12 @@ function permission_matrix_state(): ?array
 function can_access_permission(array $user, string $permission): bool
 {
     $role = (string)($user['role'] ?? '');
-    if (!baseline_permission($role, $permission)) return false;
+    if (!role_permission_grantable($role, $permission)) return false;
     if ($role === 'Super Admin') return true;
     $matrix = permission_matrix_state();
-    if ($matrix === null) return true;
+    if ($matrix === null) return baseline_permission($role, $permission);
     if (!empty($matrix['invalid'])) return false;
-    if (!array_key_exists($role, $matrix['roles'])) return true;
+    if (!array_key_exists($role, $matrix['roles'])) return baseline_permission($role, $permission);
     $rules = $matrix['roles'][$role];
     if (!is_array($rules)) return false;
     return array_key_exists($permission, $rules) && $rules[$permission] === true;
