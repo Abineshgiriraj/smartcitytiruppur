@@ -345,6 +345,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($retSearch !== '') {
         $redirectParams['user_search'] = $retSearch;
     }
+    foreach (['account_role', 'officer_designation', 'page'] as $filterKey) {
+        $value = $_POST['return_' . $filterKey] ?? '';
+        if (is_string($value) && $value !== '') $redirectParams[$filterKey] = $value;
+    }
     redirect('employee/users.php' . ($redirectParams ? '?' . http_build_query($redirectParams) : ''));
 }
 
@@ -390,35 +394,58 @@ $likeSearch = '%' . $officerSearch . '%';
 $officerQuery->execute([$officerSearch, $likeSearch, $likeSearch, $officerSearch]);
 $availableOfficers = $officerQuery->fetchAll(PDO::FETCH_ASSOC);
 
-// Filter users list
-$userFilterRole = trim((string)($_GET['role_filter'] ?? ''));
-$userSearch = trim((string)($_GET['user_search'] ?? ''));
+// Server-side account filters apply to the entire account list before pagination.
+$readFilter = static function (string $key): string {
+    return is_string($_GET[$key] ?? null) ? trim($_GET[$key]) : '';
+};
+$userFilterRole = $readFilter('role_filter');
+if (!in_array($userFilterRole, ['', 'field_officer', 'admin', 'inactive', 'all'], true)) $userFilterRole = '';
+$userSearch = $readFilter('user_search');
+$accountRole = $readFilter('account_role');
+$officerDesignation = $readFilter('officer_designation');
+$roleOptions = known_user_roles();
+if (!in_array($accountRole, $roleOptions, true)) $accountRole = '';
+$designationOptions = db()->query("
+    SELECT DISTINCT o.designation
+    FROM officers o JOIN users u ON u.id = o.user_id
+    WHERE o.designation IS NOT NULL AND TRIM(o.designation) <> ''
+    ORDER BY o.designation
+")->fetchAll(PDO::FETCH_COLUMN);
+if (!in_array($officerDesignation, $designationOptions, true)) $officerDesignation = '';
 
 $userConditions = ['1=1'];
 $userParams = [];
-
 if ($userFilterRole === 'field_officer') {
-    $userConditions[] = "u.role IN ('Field Officer', 'Officer') AND u.is_active = 1";
+    $userConditions[] = "u.role IN ('Field Officer', 'Officer', 'Zone Officer', 'Ward Officer') AND u.is_active = 1";
 } elseif ($userFilterRole === 'admin') {
     $userConditions[] = "u.role IN ('Super Admin', 'Admin', 'Commissioner', 'Department Head') AND u.is_active = 1";
 } elseif ($userFilterRole === 'inactive') {
     $userConditions[] = "u.is_active = 0";
-} elseif ($userFilterRole === 'all') {
-    // Show all including inactive
-} else {
-    // Default view: active accounts only
+} elseif ($userFilterRole !== 'all') {
     $userConditions[] = "u.is_active = 1";
 }
-
-if ($userSearch !== '') {
-    $userConditions[] = "(u.full_name LIKE ? OR u.mobile_no LIKE ? OR u.email LIKE ?)";
-    $likeUser = '%' . $userSearch . '%';
-    $userParams[] = $likeUser;
-    $userParams[] = $likeUser;
-    $userParams[] = $likeUser;
+if ($accountRole !== '') {
+    $userConditions[] = 'u.role = ?';
+    $userParams[] = $accountRole;
 }
-
+if ($officerDesignation !== '') {
+    $userConditions[] = 'o.designation = ?';
+    $userParams[] = $officerDesignation;
+}
+if ($userSearch !== '') {
+    $userConditions[] = "(u.full_name LIKE ? OR u.mobile_no LIKE ? OR u.email LIKE ? OR o.officer_name LIKE ?)";
+    $likeUser = '%' . $userSearch . '%';
+    array_push($userParams, $likeUser, $likeUser, $likeUser, $likeUser);
+}
 $userWhere = implode(' AND ', $userConditions);
+$countQuery = db()->prepare("SELECT COUNT(DISTINCT u.id) FROM users u
+    LEFT JOIN officers o ON o.user_id = u.id WHERE {$userWhere}");
+$countQuery->execute($userParams);
+$matchingUsers = (int)$countQuery->fetchColumn();
+$pageSize = 50;
+$pageCount = max(1, (int)ceil($matchingUsers / $pageSize));
+$userPage = min($pageCount, max(1, (int)$readFilter('page')));
+$offset = ($userPage - 1) * $pageSize;
 $usersQuery = db()->prepare("
     SELECT u.*, d.department_name, z.zone_no, w.ward_no,
            o.id as linked_officer_id, o.officer_name as linked_officer_name, o.designation as linked_designation
@@ -429,10 +456,19 @@ $usersQuery = db()->prepare("
     LEFT JOIN officers o ON o.user_id = u.id
     WHERE {$userWhere}
     ORDER BY u.id DESC
-    LIMIT 100
+    LIMIT {$pageSize} OFFSET {$offset}
 ");
 $usersQuery->execute($userParams);
 $users = $usersQuery->fetchAll(PDO::FETCH_ASSOC);
+$userListUrl = static function (array $changes = []) use ($userFilterRole, $userSearch, $accountRole, $officerDesignation, $userPage): string {
+    $params = array_replace([
+        'role_filter' => $userFilterRole, 'user_search' => $userSearch,
+        'account_role' => $accountRole, 'officer_designation' => $officerDesignation,
+        'page' => $userPage,
+    ], $changes);
+    $params = array_filter($params, static fn($value) => $value !== '' && $value !== null);
+    return url('employee/users.php' . ($params ? '?' . http_build_query($params) : ''));
+};
 
 include __DIR__ . '/../includes/employee-header.php';
 ?>
@@ -618,48 +654,45 @@ include __DIR__ . '/../includes/employee-header.php';
     <!-- 4. Right Column: Users List Table -->
     <div class="col-xl-8">
         <div class="card content-card border-0 shadow-sm p-4">
-            <div class="d-flex flex-column flex-md-row align-items-md-center justify-content-between gap-3 mb-3 pb-3 border-bottom">
-                <div>
-                    <h2 class="h5 fw-bold mb-0"><i class="bi bi-people text-primary me-2"></i>Active Login Accounts (<?php echo count($users); ?>)</h2>
-                    <small class="text-muted">Showing registered employee accounts with contact and mapping details</small>
-                </div>
-
-                <!-- Search Users Form -->
-                <form method="get" class="d-flex gap-2">
-                    <?php if ($userFilterRole !== ''): ?>
-                        <input type="hidden" name="role_filter" value="<?php echo e($userFilterRole); ?>">
-                    <?php endif; ?>
-                    <input type="search" name="user_search" class="form-control form-control-sm" placeholder="Search name, phone, email..." value="<?php echo e($userSearch); ?>">
-                    <button class="btn btn-sm btn-outline-primary" type="submit"><i class="bi bi-search"></i></button>
-                    <?php if ($userSearch !== '' || $userFilterRole !== ''): ?>
-                        <a href="<?php echo e(url('employee/users.php')); ?>" class="btn btn-sm btn-outline-secondary" title="Reset"><i class="bi bi-x-lg"></i></a>
-                    <?php endif; ?>
-                </form>
+            <div class="mb-3 pb-3 border-bottom">
+                <h2 class="h5 fw-bold mb-1"><i class="bi bi-people text-primary me-2"></i>Login Accounts (<?php echo number_format($matchingUsers); ?>)</h2>
+                <small class="text-muted">Filter registered employee accounts by role, designation and status.</small>
             </div>
-
-            <!-- Role Filter Pills -->
             <div class="d-flex flex-wrap gap-2 mb-3">
-                <a href="<?php echo e(url('employee/users.php' . ($userSearch ? '?user_search=' . urlencode($userSearch) : ''))); ?>" 
-                   class="btn btn-sm <?php echo $userFilterRole === '' ? 'btn-primary' : 'btn-outline-secondary'; ?>">
-                    <i class="bi bi-person-check me-1"></i>Active Users (<?php echo number_format($totalUsersCount); ?>)
-                </a>
-                <a href="<?php echo e(url('employee/users.php?role_filter=field_officer' . ($userSearch ? '&user_search=' . urlencode($userSearch) : ''))); ?>" 
-                   class="btn btn-sm <?php echo $userFilterRole === 'field_officer' ? 'btn-primary' : 'btn-outline-secondary'; ?>">
-                    Field Officers
-                </a>
-                <a href="<?php echo e(url('employee/users.php?role_filter=admin' . ($userSearch ? '&user_search=' . urlencode($userSearch) : ''))); ?>" 
-                   class="btn btn-sm <?php echo $userFilterRole === 'admin' ? 'btn-primary' : 'btn-outline-secondary'; ?>">
-                    Administrators
-                </a>
-                <a href="<?php echo e(url('employee/users.php?role_filter=inactive' . ($userSearch ? '&user_search=' . urlencode($userSearch) : ''))); ?>" 
-                   class="btn btn-sm <?php echo $userFilterRole === 'inactive' ? 'btn-danger' : 'btn-outline-secondary'; ?>">
-                    <i class="bi bi-slash-circle me-1"></i>Inactive Accounts
-                </a>
-                <a href="<?php echo e(url('employee/users.php?role_filter=all' . ($userSearch ? '&user_search=' . urlencode($userSearch) : ''))); ?>" 
-                   class="btn btn-sm <?php echo $userFilterRole === 'all' ? 'btn-dark' : 'btn-outline-secondary'; ?>">
-                    All Accounts
-                </a>
+                <?php foreach (['' => 'Active Users (' . number_format($totalUsersCount) . ')', 'field_officer' => 'Officers', 'admin' => 'Administrators', 'inactive' => 'Inactive Accounts', 'all' => 'All Accounts'] as $filterValue => $filterLabel): ?>
+                    <a href="<?php echo e($userListUrl(['role_filter' => $filterValue, 'account_role' => '', 'officer_designation' => '', 'page' => 1])); ?>"
+                       class="btn btn-sm <?php echo $userFilterRole === $filterValue ? 'btn-primary' : 'btn-outline-secondary'; ?>"><?php echo e($filterLabel); ?></a>
+                <?php endforeach; ?>
             </div>
+            <form method="get" class="row g-2 align-items-end mb-3">
+                <input type="hidden" name="role_filter" value="<?php echo e($userFilterRole); ?>">
+                <div class="col-md-4">
+                    <label for="account_role_filter" class="form-label small fw-semibold">Login Role</label>
+                    <select id="account_role_filter" name="account_role" class="form-select form-select-sm">
+                        <option value="">All roles</option>
+                        <?php foreach ($roleOptions as $roleOption): ?>
+                            <option value="<?php echo e($roleOption); ?>" <?php echo $accountRole === $roleOption ? 'selected' : ''; ?>><?php echo e($roleOption); ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+                <div class="col-md-4">
+                    <label for="officer_designation_filter" class="form-label small fw-semibold">Officer Designation</label>
+                    <select id="officer_designation_filter" name="officer_designation" class="form-select form-select-sm">
+                        <option value="">All designations</option>
+                        <?php foreach ($designationOptions as $designationOption): ?>
+                            <option value="<?php echo e($designationOption); ?>" <?php echo $officerDesignation === $designationOption ? 'selected' : ''; ?>><?php echo e($designationOption); ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+                <div class="col-md-4">
+                    <label for="user_search_filter" class="form-label small fw-semibold">Search accounts</label>
+                    <input id="user_search_filter" type="search" name="user_search" class="form-control form-control-sm" placeholder="Name, phone, email..." value="<?php echo e($userSearch); ?>">
+                </div>
+                <div class="col-12 d-flex gap-2">
+                    <button class="btn btn-sm btn-primary" type="submit"><i class="bi bi-funnel me-1"></i>Apply filters</button>
+                    <a href="<?php echo e(url('employee/users.php')); ?>" class="btn btn-sm btn-outline-secondary">Reset filters</a>
+                </div>
+            </form>
 
             <div class="table-responsive">
                 <table class="table table-hover align-middle mb-0">
@@ -776,6 +809,9 @@ include __DIR__ . '/../includes/employee-header.php';
                                                     <input type="hidden" name="user_id" value="<?php echo (int)$row['id']; ?>">
                                                     <input type="hidden" name="return_role_filter" value="<?php echo e($userFilterRole); ?>">
                                                     <input type="hidden" name="return_user_search" value="<?php echo e($userSearch); ?>">
+                <input type="hidden" name="return_account_role" value="<?php echo e($accountRole); ?>">
+                <input type="hidden" name="return_officer_designation" value="<?php echo e($officerDesignation); ?>">
+                <input type="hidden" name="return_page" value="<?php echo $userPage; ?>">
                                                     <button class="btn btn-sm <?php echo (int)$row['is_active'] ? 'btn-outline-secondary' : 'btn-outline-success'; ?>" title="Toggle status">
                                                         <?php echo (int)$row['is_active'] ? 'Disable' : 'Enable'; ?>
                                                     </button>
@@ -802,6 +838,16 @@ include __DIR__ . '/../includes/employee-header.php';
                     </tbody>
                 </table>
             </div>
+            <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mt-3">
+                <small class="text-muted">Showing <?php echo $matchingUsers ? $offset + 1 : 0; ?>–<?php echo min($offset + count($users), $matchingUsers); ?> of <?php echo number_format($matchingUsers); ?> accounts</small>
+                <?php if ($pageCount > 1): ?>
+                    <nav aria-label="Login account pages" class="d-flex align-items-center gap-2">
+                        <?php if ($userPage > 1): ?><a class="btn btn-sm btn-outline-primary" href="<?php echo e($userListUrl(['page' => $userPage - 1])); ?>">Previous</a><?php endif; ?>
+                        <span class="small">Page <?php echo $userPage; ?> of <?php echo $pageCount; ?></span>
+                        <?php if ($userPage < $pageCount): ?><a class="btn btn-sm btn-outline-primary" href="<?php echo e($userListUrl(['page' => $userPage + 1])); ?>">Next</a><?php endif; ?>
+                    </nav>
+                <?php endif; ?>
+            </div>
         </div>
     </div>
 </div>
@@ -816,6 +862,9 @@ include __DIR__ . '/../includes/employee-header.php';
                 <input type="hidden" name="user_id" id="contactUserId">
                 <input type="hidden" name="return_role_filter" value="<?php echo e($userFilterRole); ?>">
                 <input type="hidden" name="return_user_search" value="<?php echo e($userSearch); ?>">
+                <input type="hidden" name="return_account_role" value="<?php echo e($accountRole); ?>">
+                <input type="hidden" name="return_officer_designation" value="<?php echo e($officerDesignation); ?>">
+                <input type="hidden" name="return_page" value="<?php echo $userPage; ?>">
                 <div class="modal-header bg-primary text-white">
                     <h5 class="modal-title fw-bold" id="officerContactTitle">Edit Officer Login Account</h5>
                     <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
@@ -867,6 +916,9 @@ include __DIR__ . '/../includes/employee-header.php';
                 <input type="hidden" name="user_id" id="editUserId">
                 <input type="hidden" name="return_role_filter" value="<?php echo e($userFilterRole); ?>">
                 <input type="hidden" name="return_user_search" value="<?php echo e($userSearch); ?>">
+                <input type="hidden" name="return_account_role" value="<?php echo e($accountRole); ?>">
+                <input type="hidden" name="return_officer_designation" value="<?php echo e($officerDesignation); ?>">
+                <input type="hidden" name="return_page" value="<?php echo $userPage; ?>">
                 <div class="modal-header bg-primary text-white">
                     <h5 class="modal-title fw-bold" id="editUserModalLabel">
                         <i class="bi bi-pencil-square me-2"></i>Edit Login Account Details
@@ -975,6 +1027,9 @@ include __DIR__ . '/../includes/employee-header.php';
                 <input type="hidden" name="user_id" id="deleteUserId">
                 <input type="hidden" name="return_role_filter" value="<?php echo e($userFilterRole); ?>">
                 <input type="hidden" name="return_user_search" value="<?php echo e($userSearch); ?>">
+                <input type="hidden" name="return_account_role" value="<?php echo e($accountRole); ?>">
+                <input type="hidden" name="return_officer_designation" value="<?php echo e($officerDesignation); ?>">
+                <input type="hidden" name="return_page" value="<?php echo $userPage; ?>">
                 <div class="modal-header bg-danger text-white">
                     <h5 class="modal-title fw-bold" id="deleteUserModalLabel">
                         <i class="bi bi-exclamation-triangle-fill me-2"></i>Delete Login Account

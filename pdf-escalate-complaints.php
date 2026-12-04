@@ -2,7 +2,8 @@
 declare(strict_types=1);
 /**
  * PDF policy-aware escalation worker. Schedule only after local mapping validation and authorized operational sign-off.
- * --dry-run only reads. --execute requires explicitly verified local main database.
+ * --dry-run only reads. --execute is localhost test only.
+ * --live-execute requires the exact live installation and explicit environment opt-in.
  * Unlike the legacy worker, every category has its own final stage (1..6).
  */
 if(PHP_SAPI!=='cli'){http_response_code(403);exit('CLI only');}
@@ -10,17 +11,33 @@ require_once __DIR__.'/includes/bootstrap.php';
 require_once __DIR__.'/includes/local-pdf-workflow-guard.php';
 require_once __DIR__.'/includes/officer-authority.php';
 require_once __DIR__.'/includes/pdf-escalation-policy.php';
-$execute=false;$expected=null;$complaintId=null;
+$execute=false;$liveExecute=false;$dryRun=false;$expected=null;$complaintId=null;
 foreach(array_slice($argv,1) as $arg){
     if($arg==='--execute'){$execute=true;continue;}
-    if($arg==='--dry-run')continue;
+    if($arg==='--live-execute'){$liveExecute=true;continue;}
+    if($arg==='--dry-run'){$dryRun=true;continue;}
     if(preg_match('/^--expect-db=([A-Za-z0-9_]+)$/D',$arg,$m)){$expected=$m[1];continue;}
     if(preg_match('/^--complaint-id=([1-9][0-9]*)$/D',$arg,$m)){$complaintId=(int)$m[1];continue;}
     fwrite(STDERR,"Invalid argument {$arg}\n");exit(2);
 }
+if (($execute && $liveExecute) || ($dryRun && ($execute || $liveExecute))) {
+    fwrite(STDERR,"Choose exactly one mode: --dry-run, --execute, or --live-execute.\n");exit(2);
+}
 if(!$expected){fwrite(STDERR,"Required --expect-db=<database>, including for dry-run.\n");exit(2);}
 $pdo=db();$dbName=(string)$pdo->query('SELECT DATABASE()')->fetchColumn();
-enforce_local_pdf_workflow($pdo,$expected,$execute);
+// Always validate the database first, including dry runs.
+enforce_local_pdf_workflow($pdo,$expected,false);
+$projectPath=strtolower(str_replace('\\','/',(string)realpath(__DIR__)));
+if ($liveExecute || $execute) {
+    $requiredPath=$liveExecute?'d:/xampp/htdocs/smartcitytiruppur':'d:/xampp/htdocs/test/smartcitytiruppur';
+    if ($projectPath!==$requiredPath
+        || !in_array(strtolower((string)DB_HOST),['127.0.0.1','localhost','::1'],true)
+        || (!$liveExecute && APP_ENV!=='local')
+        || ($liveExecute && getenv('SMARTCITY_ENABLE_LIVE_ESCALATION')!=='1')) {
+        fwrite(STDERR,"Execution refused: wrong installation, database host or missing explicit live opt-in. No writes.\n");exit(2);
+    }
+}
+$execute=$execute||$liveExecute;
 $pdo->exec("SET SESSION time_zone = '+05:30'");
 
 function pdfEscalationDecision(PDO $pdo,array $c,DateTimeImmutable $now,bool $nullableFk):array
@@ -137,11 +154,12 @@ else{
     $query.=' AND assigned_officer_id IS NOT NULL AND due_at IS NOT NULL
                AND due_at <= NOW()';
 }
-$query.=' ORDER BY due_at ASC,id ASC LIMIT 500';
+// Snapshot all matching IDs once: permanently blocked cases must not hide later cases.
+$query.=' ORDER BY due_at ASC,id ASC';
 $stmt=$pdo->prepare($query);$stmt->execute($params);
 $rows=$stmt->fetchAll(PDO::FETCH_ASSOC);
-echo ($execute?'[LOCAL EXECUTE]':'[DRY RUN]')." DB={$dbName}, cases=".count($rows)."\n";
-$locked=false;$applied=0;
+echo ($liveExecute?'[LIVE EXECUTE]':($execute?'[LOCAL EXECUTE]':'[DRY RUN]'))." DB={$dbName}, cases=".count($rows)."\n";
+$locked=false;$applied=0;$ready=0;$skipped=0;$errors=0;
 try {
     if($execute){
         $locked=((int)$pdo->query("SELECT GET_LOCK('smartcity_pdf_escalation',0)")->fetchColumn()===1);
@@ -150,6 +168,7 @@ try {
     foreach($rows as $row){
         if(!$execute){
             $decision=pdfEscalationDecision($pdo,$row,new DateTimeImmutable('now'),$nullable);
+            if($decision['ready']){$ready++;}else{$skipped++;}
             echo ($decision['ready']?'[WOULD ESCALATE] ':'[SKIP] ').$row['reference_no'].' '.
                  ($decision['ready']?"L{$decision['current_level']} -> L{$decision['next_level']} officer {$decision['next_officer_id']}":$decision['reason'])."\n";
             continue;
@@ -162,7 +181,7 @@ try {
             if(!$fresh)throw new RuntimeException('Complaint disappeared');
             $now=new DateTimeImmutable('now');
             $decision=pdfEscalationDecision($pdo,$fresh,$now,$nullable);
-            if(!$decision['ready']){$pdo->rollBack();echo '[SKIP] '.$fresh['reference_no'].' '.$decision['reason']."\n";continue;}
+            if(!$decision['ready']){$skipped++;$pdo->rollBack();echo '[SKIP] '.$fresh['reference_no'].' '.$decision['reason']."\n";continue;}
             $at=$now->format('Y-m-d H:i:s');
             $due=$now->modify('+'.$decision['next_period_days'].' days')->format('Y-m-d H:i:s');
             $pdo->prepare('UPDATE complaints SET assigned_officer_id=?,due_at=?,updated_at=? WHERE id=?')
@@ -184,10 +203,12 @@ try {
             echo '[ESCALATED] '.$fresh['reference_no'].' L'.$decision['next_level']."\n";
         } catch(Throwable $error){
             if($pdo->inTransaction())$pdo->rollBack();
+            $errors++;
             fwrite(STDERR,'[ERROR] '.$row['reference_no'].': '.$error->getMessage()."\n");
         }
     }
 } finally {
     if($locked)$pdo->query("SELECT RELEASE_LOCK('smartcity_pdf_escalation')");
 }
-echo "Completed: {$applied} local transitions. Auto-scheduling remains disabled.\n";
+echo "Completed: scanned=".count($rows).", would_escalate={$ready}, applied={$applied}, skipped={$skipped}, errors={$errors}.\n";
+exit($errors>0?1:0);
