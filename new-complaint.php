@@ -10,6 +10,25 @@ $assignedOfficer = null;
 $assignedToIntake = false;
 $old = $_POST;
 
+// Only authenticated intake staff may specify a non-website source.
+$submissionSources = [
+    'Website', 'WhatsApp', 'Social Media', 'Newspaper', 'Call Centre',
+    'By Commissioner', 'By Post', 'Email', 'CM Cell Petition',
+    'Collector Office', 'By Mayor', 'Mobile App', 'Others',
+];
+$canSelectSubmissionSource = false;
+if (!empty($_SESSION['user_id'])) {
+    try {
+        $sourceUser = current_user();
+        $canSelectSubmissionSource = $sourceUser !== null
+            && in_array($sourceUser['role'] ?? '', ['Super Admin', 'Admin', 'Call Centre'], true);
+    } catch (Throwable $exception) {
+        // A failed authentication lookup must never grant source-selection access.
+        log_message('Submission source authorization failed: ' . $exception->getMessage());
+    }
+}
+$submissionSource = 'Website';
+
 try {
     $departments = db()->query(
         'SELECT id, department_name FROM departments WHERE is_active = 1 ORDER BY department_name'
@@ -58,6 +77,24 @@ try {
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     verify_csrf();
+
+    // Ignore any submitted source from citizens or unauthorized roles.
+    // Missing or blank values are optional and default to Website.
+    if ($canSelectSubmissionSource) {
+        $requestedSource = $_POST['submission_source'] ?? '';
+        if (!is_string($requestedSource)) {
+            $errors[] = 'Invalid submission source.';
+        } else {
+            $requestedSource = trim($requestedSource);
+            if ($requestedSource !== '') {
+                if (in_array($requestedSource, $submissionSources, true)) {
+                    $submissionSource = $requestedSource;
+                } else {
+                    $errors[] = 'Invalid submission source. Please select a listed option.';
+                }
+            }
+        }
+    }
 
     $name = trim($_POST['name'] ?? '');
     $mobile = normalize_mobile($_POST['mobile_no'] ?? '');
@@ -225,7 +262,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $descTamil,
                 $descEnglish,
                 'Registered',
-                'Website',
+                $submissionSource,
                 $dueDate,
             ]);
 
@@ -308,6 +345,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $_SESSION['complaint_captcha'] = strtolower(bin2hex(random_bytes(2)));
             $successReference = $reference;
             $old = [];
+            $submissionSource = 'Website';
             audit_log(null, 'public_complaint_created', 'complaint', $complaintId, ['reference_no' => $reference]);
         } catch (Throwable $exception) {
             if ($pdo->inTransaction()) $pdo->rollBack();
@@ -437,6 +475,17 @@ include __DIR__ . '/includes/header.php';
                             <input class="form-control" type="email" name="email" value="<?php echo e($old['email'] ?? ''); ?>" placeholder="name@example.com">
                         </div>
                     </div>
+                    <?php if ($canSelectSubmissionSource): ?>
+                    <div class="col-md-6">
+                        <label for="submission_source" class="form-label fw-semibold">Submission Source <span class="text-muted fw-normal">(Optional)</span></label>
+                        <select class="form-select" id="submission_source" name="submission_source">
+                            <?php foreach ($submissionSources as $sourceOption): ?>
+                                <option value="<?php echo e($sourceOption); ?>" <?php echo $submissionSource === $sourceOption ? 'selected' : ''; ?>><?php echo e($sourceOption); ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                        <div class="small text-muted mt-1">Defaults to Website if no other source is selected.</div>
+                    </div>
+                    <?php endif; ?>
                 </div>
             </div>
         </section>
