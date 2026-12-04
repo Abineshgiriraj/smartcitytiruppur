@@ -400,7 +400,7 @@ function permission_matrix_state(): ?array
     return $matrix;
 }
 
-function can_access_permission(array $user, string $permission): bool
+function role_legacy_permission_access(array $user, string $permission): bool
 {
     $role = (string)($user['role'] ?? '');
     if (!role_permission_grantable($role, $permission)) return false;
@@ -414,10 +414,20 @@ function can_access_permission(array $user, string $permission): bool
     return array_key_exists($permission, $rules) && $rules[$permission] === true;
 }
 
+function can_access_permission(array $user, string $permission): bool
+{
+    if (function_exists('role_feature_action_override')) {
+        $override = role_feature_action_override($user, $permission);
+        if ($override !== null) return $override;
+    }
+    return role_legacy_permission_access($user, $permission);
+}
+
 function require_permission(string $permission): array
 {
     $user = require_login();
-    if (!can_access_permission($user, $permission)) {
+    if (!can_access_permission($user, $permission)
+        && !(function_exists('role_feature_request_grant') && role_feature_request_grant($user, $permission))) {
         http_response_code(403);
         exit('Permission denied for this action.');
     }

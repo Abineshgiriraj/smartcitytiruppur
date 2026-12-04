@@ -9,8 +9,8 @@ declare(strict_types=1);
  */
 require_once __DIR__ . '/../includes/bootstrap.php';
 
-$user = require_roles(['Super Admin','Admin','Commissioner','Department Head']);
-require_permission('complaints.view');
+$user = require_permission('complaints.view');
+if (!role_feature_allowed($user,'officer-report')) role_feature_deny();
 $pdo = db();
 $pageTitle = 'Officer Complaint Report';
 

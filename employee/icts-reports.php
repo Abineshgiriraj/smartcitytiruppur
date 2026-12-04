@@ -19,6 +19,8 @@ $reportOptions = [
 ];
 $type = (string)($_GET['type'] ?? 'department');
 if (!isset($reportOptions[$type])) $type = 'department';
+$reportOptions = array_filter($reportOptions, static fn($key) => role_feature_allowed($user,'icts-'.$key), ARRAY_FILTER_USE_KEY);
+if (!isset($reportOptions[$type])) role_feature_deny();
 
 $fromDate = (string)($_GET['from_date'] ?? date('Y-m-01'));
 $toDate = (string)($_GET['to_date'] ?? date('Y-m-d'));
@@ -253,7 +255,7 @@ include __DIR__ . '/../includes/employee-header.php';
         </div>
         <div class="col-12 d-flex gap-2 flex-wrap mt-3">
           <button class="btn btn-primary" type="submit"><i class="bi bi-funnel me-1"></i> Generate Report</button>
-          <a href="<?php echo e(url('employee/icts-reports.php?' . http_build_query($exportQuery))); ?>" class="btn btn-outline-success"><i class="bi bi-filetype-csv me-1"></i> Export CSV</a>
+          <?php if (role_feature_allowed($user,'report-download')): ?><a href="<?php echo e(url('employee/icts-reports.php?' . http_build_query($exportQuery))); ?>" class="btn btn-outline-success"><i class="bi bi-filetype-csv me-1"></i> Export CSV</a><?php endif; ?>
           <button type="button" onclick="window.print()" class="btn btn-outline-secondary"><i class="bi bi-printer me-1"></i> Print / PDF</button>
         </div>
       </form>

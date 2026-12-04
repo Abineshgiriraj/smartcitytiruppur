@@ -14,8 +14,24 @@ function employee_navigation(array $user): array
         $visible = [];
         foreach ($links as $link) {
             [$target,$name,$permission,$roles] = $link;
-            if ($roles && !in_array($role,$roles,true)) continue;
-            if ($permission !== null && !can_access_permission($user,$permission)) continue;
+            $path = (string)parse_url($target, PHP_URL_PATH);
+            parse_str((string)(parse_url($target, PHP_URL_QUERY) ?: ''), $query);
+            if ($path === 'icts-reports.php' && !$query && function_exists('role_feature_allowed')) {
+                foreach (role_feature_icts_reports() as $type=>$reportLabel) {
+                    if (role_feature_allowed($user,'icts-'.$type)) {
+                        $visible[] = ['icts-reports.php?type='.rawurlencode($type),$name];
+                        break;
+                    }
+                }
+                continue;
+            }
+            $key = function_exists('role_feature_route') ? role_feature_route($path,$query,$user) : null;
+            if ($key !== null) {
+                if (!role_feature_allowed($user,$key)) continue;
+            } else {
+                if ($roles && !in_array($role,$roles,true)) continue;
+                if ($permission !== null && !can_access_permission($user,$permission)) continue;
+            }
             $visible[] = [$target,$name];
         }
         if ($visible) $groups[$group][] = ['key'=>$key,'label'=>$label,'icon'=>$icon,'links'=>$visible];

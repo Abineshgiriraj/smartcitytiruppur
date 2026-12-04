@@ -3,8 +3,8 @@ declare(strict_types=1);
 require_once __DIR__.'/../includes/bootstrap.php';
 require_once __DIR__.'/../includes/legacy-complaint-history.php';
 // Separate all-municipality report. Do not bypass Department Head scoping.
-require_roles(['Super Admin','Admin','Commissioner']);
-require_permission('complaints.view');
+$user = require_permission('complaints.view');
+if (!role_feature_allowed($user,'legacy-report')) role_feature_deny();
 $pdo=db(); $pageTitle='Historical Officer Report'; $ready=legacy_history_available($pdo); $rows=[];
 if ($ready) {
     $history=legacy_history_relationship_sql();
