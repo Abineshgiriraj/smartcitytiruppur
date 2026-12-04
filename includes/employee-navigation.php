@@ -69,6 +69,9 @@ function employee_navigation(array $user): array
         ['officer-complaint-report.php','Workload and performance','complaints.view',$manager],
         ['legacy-officer-report.php','Verified historical report','complaints.view',$global],
     ]);
+    $add('Reports','staff-performance','Staff Activity & Performance','bi-person-lines-fill',[
+        ['staff-performance.php','Staff activity and performance',null,['Super Admin']],
+    ]);
     $add('Administration','officers','Officer Management','bi-people',[
         ['officers.php','Officer directory','officers.view',$manager],
         ['masters.php?section=officers','Officer master','masters.view',$admin],

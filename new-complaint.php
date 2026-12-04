@@ -16,6 +16,7 @@ $submissionSources = [
     'By Commissioner', 'By Post', 'Email', 'CM Cell Petition',
     'Collector Office', 'By Mayor', 'Mobile App', 'Others',
 ];
+$sourceUser = null;
 $canSelectSubmissionSource = false;
 if (!empty($_SESSION['user_id'])) {
     try {
@@ -374,6 +375,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
 
             $assignedOfficer = get_assigned_officer_for_complaint($complaintId);
+
+            // Attribution is written in the same transaction as the complaint.
+            // The authenticated session, never the submitted source, identifies staff.
+            $actor = $canSelectSubmissionSource ? $sourceUser : null;
+            $registrationChannel = $actor !== null ? 'Staff'
+                : ($sourceUser !== null ? 'Other authenticated' : (!empty($_SESSION['user_id']) ? 'Unknown' : 'Citizen'));
+            $pdo->prepare(
+                'INSERT INTO complaint_registration_activity
+                    (complaint_id, registered_by_user_id, registered_by_name, registered_by_role,
+                     registration_channel, submission_source, registered_at)
+                 SELECT id, ?, ?, ?, ?, ?, created_at FROM complaints WHERE id = ?'
+            )->execute([
+                $actor !== null ? (int)$actor['id'] : null,
+                $actor['full_name'] ?? null,
+                $actor['role'] ?? null,
+                $registrationChannel,
+                $submissionSource,
+                $complaintId,
+            ]);
 
             $pdo->commit();
 
