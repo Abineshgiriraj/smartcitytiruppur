@@ -245,6 +245,11 @@ $detailFileSize = static function ($bytes): string {
         .scd .scd-user-photo-caption{display:flex;align-items:center;justify-content:flex-end;gap:8px}
         .scd .scd-user-photo-caption small{margin-right:auto;color:#52677a}
         .scd .scd-user-gallery>.scd-file{grid-column:1/-1}
+        .scd .scd-closure-gallery .scd-user-gallery{grid-template-columns:minmax(0,1fr);gap:14px}
+        .scd .scd-closure-gallery .scd-user-photo{max-width:none;width:100%}
+        .scd .scd-closure-gallery .scd-user-photo-link img{max-height:380px;object-fit:contain}
+        .scd .scd-closure-gallery .scd-user-photo-link{padding:5px}
+        @media print{.scd .scd-closure-gallery .scd-user-photo{break-inside:avoid}}
       </style>
       <section class="scd-panel" aria-labelledby="scd-attachments-title">
         <div class="scd-section-title"><span class="scd-section-icon"><i class="bi bi-paperclip"></i></span><div><h2 id="scd-attachments-title">User Attachments</h2></div>
@@ -256,15 +261,6 @@ $detailFileSize = static function ($bytes): string {
           <?php $renderAttachmentCards($attachments, true); ?>
         <?php endif; ?>
       </section>
-
-      <?php if ($closureAttachments): ?>
-      <section class="scd-panel" aria-labelledby="scd-closure-evidence-title">
-        <div class="scd-section-title"><span class="scd-section-icon"><i class="bi bi-check2-circle"></i></span><div><h2 id="scd-closure-evidence-title">Closed Attachments</h2></div>
-          <span class="scd-count"><?php echo count($closureAttachments); ?> file<?php echo count($closureAttachments)===1?'':'s'; ?></span>
-        </div>
-        <?php $renderAttachmentCards($closureAttachments, true); ?>
-      </section>
-      <?php endif; ?>
 
       <!-- Lightbox / Modal for Large Image View -->
       <div id="complaintImageModal" class="scd-image-modal" style="display:none;" onclick="closeComplaintImageModal(event)">
@@ -395,6 +391,15 @@ $detailFileSize = static function ($bytes): string {
           <p class="small text-muted mb-0"><?= e($detailDate($detailLatestRemark['changed_at'])) ?></p>
         <?php else: ?><p class="small text-muted mb-0">No published officer remark yet.</p><?php endif; ?>
       </section>
+      <?php if ($closureAttachments): ?>
+      <section class="scd-panel scd-closure-gallery" aria-labelledby="scd-closure-evidence-title">
+        <div class="scd-section-title"><span class="scd-section-icon"><i class="bi bi-check2-circle"></i></span><div><h2 id="scd-closure-evidence-title">Closed Attachments</h2></div>
+          <span class="scd-count"><?php echo count($closureAttachments); ?> file<?php echo count($closureAttachments)===1?'':'s'; ?></span>
+        </div>
+        <?php $renderAttachmentCards($closureAttachments, true); ?>
+      </section>
+      <?php endif; ?>
+
     </aside>
   </div>
   <p class="small text-center no-print">Need help? <a href="<?= e(url('contact.php')) ?>">Contact municipal support</a></p>
