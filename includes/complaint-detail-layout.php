@@ -259,10 +259,10 @@ $detailFileSize = static function ($bytes): string {
 
       <?php if ($closureAttachments): ?>
       <section class="scd-panel" aria-labelledby="scd-closure-evidence-title">
-        <div class="scd-section-title"><span class="scd-section-icon"><i class="bi bi-check2-circle"></i></span><div><small>VERIFIED ACTION TAKEN</small><h2 id="scd-closure-evidence-title">Action Taken – Closure Evidence</h2></div>
+        <div class="scd-section-title"><span class="scd-section-icon"><i class="bi bi-check2-circle"></i></span><div><h2 id="scd-closure-evidence-title">Closed Attachments</h2></div>
           <span class="scd-count"><?php echo count($closureAttachments); ?> file<?php echo count($closureAttachments)===1?'':'s'; ?></span>
         </div>
-        <?php $renderAttachmentCards($closureAttachments); ?>
+        <?php $renderAttachmentCards($closureAttachments, true); ?>
       </section>
       <?php endif; ?>
 
