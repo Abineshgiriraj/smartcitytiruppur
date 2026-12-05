@@ -59,7 +59,8 @@ if (!can_manage_all_complaints($user)) {
     }
 }
 
-$sql = "SELECT c.reference_no, c.created_at, c.citizen_name, c.mobile_no,
+$displaySql = complaint_display_status_sql(db());
+$sql = "SELECT c.id, $displaySql AS display_status, c.reference_no, c.created_at, c.citizen_name, c.mobile_no,
                d.department_name, cc.category_name, z.zone_no, w.ward_no,
                c.status, c.source, c.due_at, c.resolved_at, o.officer_name,
                c.description_english
