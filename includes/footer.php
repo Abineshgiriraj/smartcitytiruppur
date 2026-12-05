@@ -31,18 +31,19 @@
 <?php if (($activePage ?? '') === 'home'): ?>
 <style>
     .floating-contact-tools.home-contact-tools .float-contact {
-        width: 58px;
-        height: 58px;
-        font-size: 26px;
+        width: 76px;
+        height: 76px;
+        font-size: 36px;
         display: grid;
         place-items: center;
         padding: 0;
     }
+    .floating-contact-tools.home-contact-tools {gap: 12px;}
     @media (max-width: 575.98px) {
         .floating-contact-tools.home-contact-tools .float-contact {
-            width: 52px;
-            height: 52px;
-            font-size: 23px;
+            width: 64px;
+            height: 64px;
+            font-size: 30px;
         }
     }
 </style>
@@ -68,7 +69,17 @@
 <div class="modal fade public-modal" id="emailModal" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered"><div class="modal-content">
         <div class="modal-header"><h2 class="modal-title h5 fs-4"><i class="bi bi-envelope me-2"></i>Email Complaint</h2><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
-        <div class="modal-body"><ol><li>Write the grievance and area details.</li><li>Attach a photograph when required.</li><li>Email <a class="link-primary fw-bold fs-5 text-break" href="mailto:<?php echo e(setting('support_email', 'commr.tiruppur@tn.gov.in')); ?>"><?php echo e(setting('support_email', 'commr.tiruppur@tn.gov.in')); ?></a>.</li></ol></div>
+        <?php
+        $contactModalEmail = (string) setting('support_email', 'commr.tiruppur@tn.gov.in');
+        $contactModalGmailUrl = 'https://mail.google.com/mail/?view=cm&fs=1&to=' . rawurlencode($contactModalEmail) . '&su=' . rawurlencode('Municipal Complaint');
+        ?>
+        <div class="modal-body">
+            <ol><li>Write the grievance and area details.</li><li>Attach a photograph when required.</li><li>Email <a class="link-primary fw-bold fs-5 text-break" href="<?php echo e($contactModalGmailUrl); ?>" target="_blank" rel="noopener noreferrer"><?php echo e($contactModalEmail); ?></a>.</li></ol>
+            <div class="d-flex flex-wrap gap-2">
+                <a class="btn btn-primary" href="<?php echo e($contactModalGmailUrl); ?>" target="_blank" rel="noopener noreferrer"><i class="bi bi-envelope me-1" aria-hidden="true"></i> Open Gmail</a>
+                <a class="btn btn-outline-secondary" href="mailto:<?php echo e($contactModalEmail); ?>">Use email app</a>
+            </div>
+        </div>
     </div></div>
 </div>
 
