@@ -301,8 +301,12 @@ $detailFileSize = static function ($bytes): string {
           <div class="scd-feedback-existing"><div class="scd-stars" aria-label="<?php echo (int)$complaintFeedback['rating']; ?> out of 5 stars">
             <?php for($i=1;$i<=5;$i++): ?><i class="bi bi-star<?php echo $i<=(int)$complaintFeedback['rating']?'-fill':''; ?>"></i><?php endfor; ?>
           </div><p><?php echo nl2br(e($complaintFeedback['feedback_text'])); ?></p></div>
+        <?php elseif (!((string)($_SESSION['otp_verified_mobile']['tracking'] ?? '') !== '' && hash_equals((string)($complaint['mobile_no'] ?? ''), (string)($_SESSION['otp_verified_mobile']['tracking'] ?? '')))): ?>
+          <div class="scd-compact-empty">Verify your registered mobile number via OTP to submit feedback for this complaint. <a class="ms-1 fw-semibold" href="<?php echo e(url('complaint-status.php?search_type=mobile')); ?>">Verify mobile number</a></div>
         <?php else: ?>
-          <form method="post" class="scd-form">
+          <?php require_once __DIR__ . '/feedback-validation.php'; ?>
+          <form method="post" class="scd-form" style="position:relative;">
+            <?php echo feedback_form_guard_fields('complaint_feedback_' . (int)$complaint['id']); ?>
             <?php echo csrf_field(); ?>
             <input type="hidden" name="reference_no" value="<?php echo e($complaint['reference_no']); ?>">
             <input type="hidden" name="feedback_complaint_id" value="<?php echo (int)$complaint['id']; ?>">

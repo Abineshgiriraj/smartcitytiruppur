@@ -5,6 +5,7 @@ require_once __DIR__ . '/includes/complaint-evidence.php';
 require_once __DIR__ . '/includes/complaint-journey.php';
 require_once __DIR__ . '/includes/citizen-contact-sharing.php';
 require_once __DIR__ . '/includes/citizen-remarks.php';
+require_once __DIR__ . '/includes/feedback-validation.php';
 
 $pageTitle = 'Complaint Details';
 $referenceNo = trim($_GET['reference_no'] ?? $_POST['reference_no'] ?? '');
@@ -92,26 +93,45 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
         }
     } elseif (isset($_POST['citizen_feedback'])) {
-        $complaintId = (int) $_POST['feedback_complaint_id'];
-        $feedback = trim($_POST['citizen_feedback']);
-        $rating = (int) $_POST['citizen_rating'];
-        
+        $complaintId = (int)($_POST['feedback_complaint_id'] ?? 0);
+
         try {
-            $stmt = $pdo->prepare("SELECT citizen_name, mobile_no, email FROM complaints WHERE id = ?");
-            $stmt->execute([$complaintId]);
-            $cData = $stmt->fetch();
-            
-            if ($cData) {
-                $pdo->prepare(
-                    "INSERT INTO feedback (name, mobile_no, email, feedback_text, complaint_id, rating) VALUES (?, ?, ?, ?, ?, ?)"
-                )->execute([$cData['citizen_name'], $cData['mobile_no'], $cData['email'], $feedback, $complaintId, $rating]);
-                flash('success', 'Feedback submitted successfully.');
-            } else {
+            $stmt = $pdo->prepare(
+                'SELECT id, reference_no, citizen_name, mobile_no, email, status
+                 FROM complaints WHERE reference_no = ? AND id = ? AND is_deleted = 0 LIMIT 1'
+            );
+            $stmt->execute([$referenceNo, $complaintId]);
+            $cData = $stmt->fetch(PDO::FETCH_ASSOC);
+
+            if (!$cData) {
                 flash('danger', 'Complaint not found.');
+            } else {
+                $verifiedMobile = (string)($_SESSION['otp_verified_mobile']['tracking'] ?? '');
+                $verifiedOwner = $verifiedMobile !== '' && hash_equals((string)$cData['mobile_no'], $verifiedMobile);
+                $validation = feedback_validate_complaint_submission($pdo, $cData, $_POST, $verifiedOwner);
+                if ($validation['errors']) {
+                    flash('danger', implode(' ', $validation['errors']));
+                } else {
+                    $data = $validation['data'];
+                    $pdo->prepare(
+                        'INSERT INTO feedback (name, mobile_no, email, feedback_text, complaint_id, rating) VALUES (?, ?, ?, ?, ?, ?)'
+                    )->execute([
+                        feedback_sanitize_singleline((string)$cData['citizen_name']),
+                        (string)$cData['mobile_no'],
+                        $cData['email'] !== null && trim((string)$cData['email']) !== '' ? trim((string)$cData['email']) : null,
+                        $data['feedback_text'],
+                        (int)$cData['id'],
+                        $data['rating'],
+                    ]);
+                    feedback_record_submission_rate('complaint_feedback_' . (int)$cData['id'], (string)$cData['mobile_no']);
+                    flash('success', 'Feedback submitted successfully.');
+                }
             }
             redirect('complaint-view.php?reference_no=' . urlencode($referenceNo));
         } catch (Throwable $e) {
+            log_message('Complaint feedback submit failed: ' . $e->getMessage());
             flash('danger', 'Unable to submit feedback.');
+            redirect('complaint-view.php?reference_no=' . urlencode($referenceNo));
         }
     }
 }
