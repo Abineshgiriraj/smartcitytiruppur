@@ -42,7 +42,7 @@ if ($showPrevious) {
 }
 
 // Status filtering; keep assignment scopes and deadline checks unchanged.
-$displaySql=complaint_display_status_sql(db());
+$displaySql=complaint_officer_display_status_sql(db());
 if ($currentStatus === 'Overdue') {
     $conditions[] = "c.status NOT IN ('Resolved','Closed','Rejected') AND c.due_at IS NOT NULL AND c.due_at < NOW()";
 } elseif (in_array($currentStatus,complaint_display_statuses(),true)) {
@@ -73,7 +73,7 @@ if ($toDate !== '') {
 $whereClause = implode(' AND ', $conditions);
 
 // 1. Total counts for tabs
-$displaySql=complaint_display_status_sql(db());
+$displaySql=complaint_officer_display_status_sql(db());
 $countsStmt = db()->prepare("
     SELECT COUNT(*) AS total_count,
       SUM($displaySql='Registered') AS registered_count,
@@ -128,8 +128,8 @@ $dataSql = "
     WHERE {$whereClause}
     ORDER BY 
         CASE WHEN c.status = 'Reopened' THEN 0 
-             WHEN c.status IN ('Assigned', 'Acknowledged', 'In Progress') AND c.due_at IS NOT NULL AND c.due_at < NOW() THEN 1
-             WHEN c.status IN ('Assigned', 'Acknowledged', 'In Progress') THEN 2
+             WHEN c.status IN ('Registered', 'Assigned', 'Acknowledged', 'In Progress') AND c.due_at IS NOT NULL AND c.due_at < NOW() THEN 1
+             WHEN c.status IN ('Registered', 'Assigned', 'Acknowledged', 'In Progress') THEN 2
              ELSE 3 END ASC,
         c.created_at DESC
     LIMIT {$perPage} OFFSET {$offset}
@@ -255,23 +255,21 @@ include __DIR__ . '/../includes/employee-header.php';
                             $dueText = '-';
                             if ($c['due_at']) {
                                 $dueTime = strtotime($c['due_at']);
-                                $isOverdue = time() > $dueTime && in_array($c['status'], ['Assigned', 'Acknowledged', 'In Progress', 'Reopened'], true);
+                                $isOverdue = time() > $dueTime && in_array($c['status'], ['Registered', 'Assigned', 'Acknowledged', 'In Progress', 'Reopened'], true);
                                 $diffHours = round(($dueTime - time()) / 3600);
                                 if ($isOverdue) {
                                     $dueText = '<span class="badge bg-danger"><i class="bi bi-clock-history me-1"></i>Overdue (' . abs($diffHours) . 'h ago)</span>';
-                                } elseif (in_array($c['status'], ['Assigned', 'In Progress', 'Reopened'], true)) {
+                                } elseif (in_array($c['status'], ['Registered', 'Assigned', 'Acknowledged', 'In Progress', 'Reopened'], true)) {
                                     $dueText = '<span class="badge bg-warning text-dark"><i class="bi bi-hourglass-split me-1"></i>' . max(1, $diffHours) . 'h remaining</span>';
                                 } else {
                                     $dueText = '<span class="badge bg-secondary">' . date('d-M-Y', $dueTime) . '</span>';
                                 }
                             }
-                            $statusBadgeClass = match($c['status']) {
-                                'Assigned' => 'bg-warning text-dark',
-                                 'Acknowledged' => 'bg-primary text-white',
-                                'In Progress' => 'bg-info text-dark',
-                                'Reopened' => 'bg-danger',
-                                'Resolved' => 'bg-success',
-                                'Closed' => 'bg-secondary',
+                            $officerDisplayStatus = complaint_officer_display_status(db(),$c);
+                            $statusBadgeClass = match($officerDisplayStatus) {
+                                'Pending' => 'bg-warning text-dark',
+                                'Reopened', 'Rejected' => 'bg-danger',
+                                'Closed' => 'bg-success',
                                 default => 'bg-secondary'
                             };
                         ?>
@@ -310,7 +308,7 @@ include __DIR__ . '/../includes/employee-header.php';
                                 <?php endif; ?>
                             </td>
                             <td>
-                                <span class="badge <?php echo $statusBadgeClass; ?> px-2 py-1"><?php echo e(complaint_display_status(db(),$c)); ?></span>
+                                <span class="badge <?php echo $statusBadgeClass; ?> px-2 py-1"><?php echo e($officerDisplayStatus); ?></span>
                             </td>
                             <td>
                                 <?php if($showPrevious): ?>
