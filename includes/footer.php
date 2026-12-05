@@ -30,25 +30,41 @@
 
 <?php if (($activePage ?? '') === 'home'): ?>
 <style>
-    .floating-contact-tools.home-contact-tools .float-contact {
-        width: 76px;
-        height: 76px;
-        font-size: 36px;
-        display: grid;
-        place-items: center;
-        padding: 0;
+    /* Enlarge the contact popups, not the floating contact icons. */
+    #whatsappModal .modal-dialog, #phoneModal .modal-dialog, #emailModal .modal-dialog {
+        --bs-modal-width: 760px;
     }
-    .floating-contact-tools.home-contact-tools {gap: 12px;}
+    :is(#whatsappModal, #phoneModal, #emailModal) .modal-header {
+        padding: 22px 28px;
+    }
+    :is(#whatsappModal, #phoneModal, #emailModal) .modal-title,
+    :is(#whatsappModal, #phoneModal, #emailModal) .modal-title a {
+        font-size: 1.75rem !important;
+        line-height: 1.35;
+    }
+    :is(#whatsappModal, #phoneModal, #emailModal) .modal-body {
+        padding: 28px 32px;
+        font-size: 1.25rem;
+        line-height: 1.75;
+    }
+    :is(#whatsappModal, #phoneModal, #emailModal) .modal-body a {
+        font-size: 1.5rem !important;
+        overflow-wrap: anywhere;
+        text-decoration: underline;
+    }
+    :is(#whatsappModal, #phoneModal, #emailModal) .modal-body ol {
+        margin-bottom: 0;
+    }
     @media (max-width: 575.98px) {
-        .floating-contact-tools.home-contact-tools .float-contact {
-            width: 64px;
-            height: 64px;
-            font-size: 30px;
-        }
+        :is(#whatsappModal, #phoneModal, #emailModal) .modal-header {padding: 18px;}
+        :is(#whatsappModal, #phoneModal, #emailModal) .modal-title,
+        :is(#whatsappModal, #phoneModal, #emailModal) .modal-title a {font-size: 1.4rem !important;}
+        :is(#whatsappModal, #phoneModal, #emailModal) .modal-body {padding: 22px 18px; font-size: 1.1rem;}
+        :is(#whatsappModal, #phoneModal, #emailModal) .modal-body a {font-size: 1.25rem !important;}
     }
 </style>
 <?php endif; ?>
-<div class="floating-contact-tools<?php echo ($activePage ?? '') === 'home' ? ' home-contact-tools' : ''; ?>" aria-label="Complaint contact methods">
+<div class="floating-contact-tools" aria-label="Complaint contact methods">
     <button class="float-contact whatsapp" type="button" data-bs-toggle="modal" data-bs-target="#whatsappModal" title="WhatsApp complaint" aria-label="WhatsApp complaint"><i class="bi bi-whatsapp"></i></button>
     <button class="float-contact phone" type="button" data-bs-toggle="modal" data-bs-target="#phoneModal" title="Call helpline" aria-label="Call helpline"><i class="bi bi-telephone"></i></button>
     <button class="float-contact email" type="button" data-bs-toggle="modal" data-bs-target="#emailModal" title="Email complaint" aria-label="Email complaint"><i class="bi bi-envelope"></i></button>
@@ -75,10 +91,6 @@
         ?>
         <div class="modal-body">
             <ol><li>Write the grievance and area details.</li><li>Attach a photograph when required.</li><li>Email <a class="link-primary fw-bold fs-5 text-break" href="<?php echo e($contactModalGmailUrl); ?>" target="_blank" rel="noopener noreferrer"><?php echo e($contactModalEmail); ?></a>.</li></ol>
-            <div class="d-flex flex-wrap gap-2">
-                <a class="btn btn-primary" href="<?php echo e($contactModalGmailUrl); ?>" target="_blank" rel="noopener noreferrer"><i class="bi bi-envelope me-1" aria-hidden="true"></i> Open Gmail</a>
-                <a class="btn btn-outline-secondary" href="mailto:<?php echo e($contactModalEmail); ?>">Use email app</a>
-            </div>
         </div>
     </div></div>
 </div>
