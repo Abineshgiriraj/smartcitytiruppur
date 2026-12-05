@@ -25,7 +25,7 @@ if (valid_date($toDate)) {
     $params[] = $toDate;
 }
 if ($status !== '') {
-    $where[] = 'c.status = ?';
+    $where[] = complaint_display_status_sql(db()).' = ?';
     $params[] = $status;
 }
 if ($departmentId > 0) {
@@ -97,7 +97,7 @@ if ($export === 'excel') {
             $row['category_name'],
             $row['zone_no'],
             $row['ward_no'],
-            $row['status'],
+            complaint_display_status(db(),$row),
             $row['source'],
             $row['due_at'],
             $row['resolved_at'],
@@ -141,7 +141,7 @@ include __DIR__ . '/../includes/employee-header.php';
     <form class="row g-3 align-items-end" method="get">
         <div class="col-md-2"><label class="form-label">From Date</label><input class="form-control" type="date" name="from_date" value="<?php echo e($fromDate); ?>"></div>
         <div class="col-md-2"><label class="form-label">To Date</label><input class="form-control" type="date" name="to_date" value="<?php echo e($toDate); ?>"></div>
-        <div class="col-md-2"><label class="form-label">Status</label><select class="form-select" name="status"><option value="">All</option><?php foreach (complaint_statuses() as $item): ?><option <?php echo $status === $item ? 'selected' : ''; ?>><?php echo e($item); ?></option><?php endforeach; ?></select></div>
+        <div class="col-md-2"><label class="form-label">Status</label><select class="form-select" name="status"><option value="">All</option><?php foreach (complaint_display_statuses() as $item): ?><option <?php echo $status === $item ? 'selected' : ''; ?>><?php echo e($item); ?></option><?php endforeach; ?></select></div>
         <div class="col-md-2"><label class="form-label">Department</label><select class="form-select" name="department_id"><option value="">All</option><?php foreach ($departments as $item): ?><option value="<?php echo (int)$item['id']; ?>" <?php echo $departmentId === (int)$item['id'] ? 'selected' : ''; ?>><?php echo e($item['department_name']); ?></option><?php endforeach; ?></select></div>
         <div class="col-md-2"><label class="form-label">Zone</label><select class="form-select" name="zone_id"><option value="">All</option><?php foreach ($zones as $item): ?><option value="<?php echo (int)$item['id']; ?>" <?php echo $zoneId === (int)$item['id'] ? 'selected' : ''; ?>><?php echo e($item['zone_no']); ?></option><?php endforeach; ?></select></div>
         <div class="col-md-2"><label class="form-label">Ward</label><select class="form-select" name="ward_id"><option value="">All</option><?php foreach ($wards as $item): ?><option value="<?php echo (int)$item['id']; ?>" <?php echo $wardId === (int)$item['id'] ? 'selected' : ''; ?>><?php echo e($item['ward_no']); ?></option><?php endforeach; ?></select></div>
@@ -170,7 +170,7 @@ include __DIR__ . '/../includes/employee-header.php';
                         <td><?php echo e($row['category_name']); ?></td>
                         <td><?php echo e($row['zone_no']); ?></td>
                         <td><?php echo e($row['ward_no']); ?></td>
-                        <td><?php echo e($row['status']); ?></td>
+                        <td><?php echo e(complaint_display_status(db(),$row)); ?></td>
                         <td><?php echo e($row['officer_name'] ?: '-'); ?></td>
                         <td><?php echo e($row['due_at'] ? date('d-m-Y', strtotime($row['due_at'])) : '-'); ?></td>
                     </tr>

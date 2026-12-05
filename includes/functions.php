@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/officer-authority.php';
+require_once __DIR__.'/complaint-display-status.php';
 
 function e(mixed $value): string
 {
@@ -78,7 +79,7 @@ function status_badge_class(string $status): string
         'resolved', 'closed' => 'success',
         'rejected' => 'danger',
         'in progress', 'acknowledged' => 'primary',
-        'assigned', 'reopened' => 'warning',
+        'assigned', 'reopened', 'pending' => 'warning',
         default => 'secondary',
     };
 }

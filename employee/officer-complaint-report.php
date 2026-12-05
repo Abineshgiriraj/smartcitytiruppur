@@ -83,7 +83,7 @@ if (!in_array($roster,['active','historical','all'],true)) $roster='active';
 $workload=(string)($_GET['workload']??'all');
 if (!in_array($workload,['all','open','overdue','none','previous'],true)) $workload='all';
 $complaintStatus=trim((string)($_GET['status']??''));
-if ($complaintStatus!==''&&!in_array($complaintStatus,complaint_statuses(),true)) {
+if ($complaintStatus!==''&&!in_array($complaintStatus,complaint_display_statuses(),true)) {
     http_response_code(400);
     exit('Invalid complaint status.');
 }
@@ -111,7 +111,7 @@ if ($zoneId>0) { $cWhere[]='c.zone_id=?';$cParams[]=$zoneId; }
 if ($wardId>0) { $cWhere[]='c.ward_id=?';$cParams[]=$wardId; }
 if ($from!=='') { $cWhere[]='c.created_at>=?';$cParams[]=$from.' 00:00:00'; }
 if ($to!=='') { $cWhere[]='c.created_at<?';$cParams[]=(new DateTimeImmutable($to))->modify('+1 day')->format('Y-m-d').' 00:00:00'; }
-if ($complaintStatus!=='') { $cWhere[]='c.status=?';$cParams[]=$complaintStatus; }
+if ($complaintStatus!=='') { $cWhere[]=complaint_display_status_sql(db()).'=?';$cParams[]=$complaintStatus; }
 $cFilter=implode(' AND ',$cWhere);
 
 // Group before joining officers to avoid multiplying an officer's counts by
@@ -322,7 +322,7 @@ if($officerId>0) {
         $out=[];
         foreach($data as $r) $out[]=[
             $r['reference_no'],$r['department_name'],$r['category_name'],
-            $r['zone_no'],$r['ward_no'],$r['status'],$r['assignment_type'],
+            $r['zone_no'],$r['ward_no'],complaint_display_status(db(),$r),$r['assignment_type'],
             $r['handled_at'],$r['due_at'],$r['last_stage'],$r['current_owner_name'],$r['previous_owner_name'],$r['created_at']
         ];
         if($detailTotal>$limit) $out[]=['Export capped at 5,000 complaints; narrow your filters'];
@@ -413,7 +413,7 @@ include __DIR__.'/../includes/employee-header.php';
       <option value="0">All wards</option><?php foreach($wards as $w): ?><option value="<?php echo (int)$w['id']; ?>" <?php echo $wardId===(int)$w['id']?'selected':''; ?>>Ward <?php echo e($w['ward_no']); ?></option><?php endforeach; ?>
     </select></div>
     <div class="ocr-field"><label for="ocr-status">Complaint status</label><select class="form-select" id="ocr-status" name="status">
-      <option value="">All statuses</option><?php foreach(complaint_statuses() as $statusName): ?>
+      <option value="">All statuses</option><?php foreach(complaint_display_statuses() as $statusName): ?>
       <option value="<?php echo e($statusName); ?>" <?php echo $complaintStatus===$statusName?'selected':''; ?>><?php echo e($statusName); ?></option><?php endforeach; ?>
     </select></div>
     <div class="ocr-field"><label for="ocr-from">Registered from</label><input class="form-control" id="ocr-from" type="date" name="from_date" value="<?php echo e($from); ?>"></div>
@@ -482,7 +482,7 @@ include __DIR__.'/../includes/employee-header.php';
               <td><strong><?php echo e($case['reference_no']?:('#'.$case['id'])); ?></strong><small class="d-block text-muted">Registered <?php echo e(ocr_date($case['created_at'])); ?></small></td>
               <td><?php echo e($case['department_name']?:'Unmapped'); ?><small class="d-block text-muted"><?php echo e($case['category_name']?:'Unmapped'); ?></small></td>
               <td>Zone <?php echo e($case['zone_no']??'—'); ?> / Ward <?php echo e($case['ward_no']??'—'); ?></td>
-              <td><span class="ocr-status"><?php echo e($case['status']); ?></span></td>
+              <td><span class="ocr-status"><?php echo e(complaint_display_status(db(),$case)); ?></span></td>
               <td><?php echo e(ocr_date($case['handled_at'])); ?></td>
               <td><?php echo e(ocr_date($case['due_at'])); ?></td>
               <td>L<?php echo (int)$case['last_stage']; ?></td>

@@ -137,7 +137,7 @@ include __DIR__ . '/../includes/employee-header.php';
                         <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-2 mb-2">
                             <div>
                                 <span class="fw-bold fs-6 text-dark"><?php echo e($fb['name']); ?></span>
-                                <small class="text-muted ms-2">&bull; <?php echo e($fb['mobile_no'] ? mask_mobile($fb['mobile_no']) : '-'); ?></small>
+                                <small class="text-muted ms-2">&bull; <?php echo e($fb['mobile_no'] ?: '-'); ?></small>
                                 <span class="badge bg-light text-primary border ms-2">
                                     <a href="<?php echo e(url('employee/officer-complaint.php?id=' . $fb['complaint_id'])); ?>" class="text-decoration-none">
                                         <?php echo e($fb['reference_no']); ?>

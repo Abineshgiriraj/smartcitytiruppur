@@ -70,6 +70,16 @@ if (!can_manage_all_complaints($user)) {
     }
 }
 
+// A visible staff detail view sends a CSRF-protected acknowledgement.
+// This is a read receipt, not permission to update the underlying complaint.
+if ($_SERVER['REQUEST_METHOD']==='POST' && ($_POST['action']??'')==='record_first_view') {
+    verify_csrf();
+    if (!complaint_view_rollout(db())) { http_response_code(409); exit; }
+    complaint_record_first_view(db(),$complaint,(int)$user['id']);
+    http_response_code(complaint_display_status(db(),$complaint)==='Registered'?409:204);
+    exit;
+}
+$viewDisplayStatus=complaint_display_status(db(),$complaint);
 $canUpdate = ($isOfficerPortal && !$previousOfficerAccess)
     || (!$isOfficerPortal && can_access_permission($user, 'complaints.update'));
 
@@ -78,10 +88,7 @@ $canReviewRemarks = !$isOfficerPortal && $canUpdate && in_array($user['role'], [
 // Officers may close/reject active cases and reopen completed/rejected ones.
 // Registered remains an intake state. Officer-initiated reopens do not
 // consume citizens' separately limited reopen_count.
-$officerStatuses = [
-    'Registered', 'Assigned', 'Acknowledged', 'In Progress',
-    'Resolved', 'Closed', 'Rejected', 'Reopened'
-];
+$officerStatuses = complaint_update_status_options();
 $officerStatusTransitions = [
     'Assigned' => ['Assigned', 'Acknowledged', 'In Progress', 'Resolved', 'Closed', 'Rejected'],
     'Acknowledged' => ['Acknowledged', 'In Progress', 'Resolved', 'Closed', 'Rejected'],
@@ -149,6 +156,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 throw new RuntimeException('This complaint is no longer assigned to your account.');
             }
             $old=(string)$fresh['status'];
+            $newStatus=complaint_status_from_choice($newStatus,$old);
             if(!in_array($newStatus,$officerStatusTransitions[$old]??[],true)) {
                 throw new RuntimeException('This status transition is not allowed for your complaint.');
             }
@@ -274,7 +282,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $oldStatus=$fresh['status'];
         $currentOfficer=(int)($fresh['assigned_officer_id'] ?? 0);
 
-        if (!in_array($newStatus, complaint_statuses(), true)) {
+        $newStatus=complaint_status_from_choice($newStatus,(string)$oldStatus);
+        if ($newStatus===null || !in_array($newStatus, complaint_statuses(), true)) {
             throw new RuntimeException('Invalid complaint status.');
         }
 
@@ -301,8 +310,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
         }
 
-        $resolvedAt = in_array($newStatus, ['Resolved','Closed'], true) ? date('Y-m-d H:i:s') : null;
-        $closedAt = $newStatus === 'Closed' ? date('Y-m-d H:i:s') : null;
+        $resolvedAt = in_array($newStatus, ['Resolved','Closed'], true) ? ($fresh['resolved_at'] ?: date('Y-m-d H:i:s')) : null;
+        $closedAt = $newStatus === 'Closed' ? ($fresh['closed_at'] ?: date('Y-m-d H:i:s')) : null;
 
         $pdo->prepare(
             'UPDATE complaints
@@ -414,10 +423,33 @@ if ($previousOfficerAccess) {
     echo '<div class="alert alert-info mb-3" role="status"><strong>Previously assigned complaint - read-only.</strong> You may review details, attachments and activity history. Only the currently assigned officer can update this complaint.</div>';
 }
 $detailAudience='staff';
+$detailFirstViewNeeded=$viewDisplayStatus==='Registered' && complaint_view_rollout(db())!==null;
 $detailJourney=complaint_journey(db(),$complaint,true);
 $detailPublicHistory=get_complaint_public_timeline(db(),(int)$complaint['id']);
 include __DIR__ . '/../includes/complaint-detail-layout.php';
 ?>
+<?php if ($detailFirstViewNeeded): ?>
+<form id="scd-first-view" method="post" hidden>
+  <?= csrf_field() ?>
+  <input type="hidden" name="id" value="<?= (int)$complaintId ?>">
+  <input type="hidden" name="action" value="record_first_view">
+</form>
+<script>
+(function(){
+  var form=document.getElementById('scd-first-view'),sent=false;
+  function acknowledge(){
+    if(sent || document.visibilityState!=='visible')return;
+    sent=true;
+    fetch(window.location.href,{method:'POST',body:new FormData(form),credentials:'same-origin',cache:'no-store'})
+      .then(function(response){if(response.status===204)window.location.reload();})
+      .catch(function(){sent=false;});
+  }
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',acknowledge,{once:true});
+  else acknowledge();
+  document.addEventListener('visibilitychange',acknowledge);
+})();
+</script>
+<?php endif; ?>
 
 <section class="card content-card mt-4" id="complaint-update-panel" aria-label="Complaint management">
     <div class="card-body p-4">
@@ -435,12 +467,12 @@ include __DIR__ . '/../includes/complaint-detail-layout.php';
                 <select class="form-select" name="status" id="officer-status" required>
                   <?php foreach ($officerStatuses as $status): ?>
                     <option value="<?php echo e($status); ?>"
-                      <?php echo $complaint['status'] === $status ? 'selected' : ''; ?>
-                      <?php echo in_array($status, $officerStatusTransitions[$complaint['status']] ?? [], true) ? '' : 'disabled'; ?>
+                      <?php echo ($viewDisplayStatus === $status || ($viewDisplayStatus==='Registered' && $status==='Pending')) ? 'selected' : ''; ?>
+                      <?php echo in_array(complaint_status_from_choice($status,(string)$complaint['status']), $officerStatusTransitions[$complaint['status']] ?? [], true) ? '' : 'disabled'; ?>
                     ><?php echo e($status); ?></option>
                   <?php endforeach; ?>
                 </select>
-                <div class="form-text">Close / Reject are available for active work. Reopen is available for Resolved, Closed or Rejected complaints. Registered is an intake-only status.</div>
+                <div class="form-text">Close or reject active complaints, or reopen completed complaints. Registered changes to Pending when staff first views the details.</div>
               </div>
               <div class="col-md-6">
                 <label class="form-label fw-bold" for="officer-remarks">Remarks</label>
@@ -460,7 +492,7 @@ include __DIR__ . '/../includes/complaint-detail-layout.php';
             <form method="post" enctype="multipart/form-data" class="row g-3">
                 <?php echo csrf_field(); ?><input type="hidden" name="id" value="<?php echo $complaintId; ?>">
                 <div class="col-md-4"><label class="form-label">Assigned Officer</label><select class="form-select" name="assigned_officer_id"><option value="">Unassigned</option><?php foreach ($officers as $officer): ?><option value="<?php echo (int)$officer['id']; ?>" <?php echo (int)$complaint['assigned_officer_id'] === (int)$officer['id'] ? 'selected' : ''; ?>><?php echo e($officer['officer_name']); ?></option><?php endforeach; ?></select></div>
-                <div class="col-md-3"><label class="form-label">Status</label><select class="form-select" name="status"><?php foreach (complaint_statuses() as $statusItem): ?><option <?php echo $complaint['status'] === $statusItem ? 'selected' : ''; ?>><?php echo e($statusItem); ?></option><?php endforeach; ?></select></div>
+                <div class="col-md-3"><label class="form-label">Status</label><select class="form-select" name="status"><?php foreach (complaint_update_status_options() as $statusItem): ?><option value="<?= e($statusItem) ?>" <?= ($viewDisplayStatus===$statusItem || ($viewDisplayStatus==='Registered' && $statusItem==='Pending'))?'selected':'' ?> <?= complaint_status_from_choice($statusItem,(string)$complaint['status'])===null?'disabled':'' ?>><?php echo e($statusItem); ?></option><?php endforeach; ?></select></div>
                 <div class="col-md-3"><label class="form-label">Remarks</label><input class="form-control" name="remarks"></div>
                 <?php include __DIR__ . '/../includes/complaint-evidence-form.php'; ?>
                 <div class="col-12 d-flex justify-content-end"><button class="btn btn-primary w-100" type="submit">Save Update</button></div>

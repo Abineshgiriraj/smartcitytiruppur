@@ -7,11 +7,11 @@ declare(strict_types=1);
  */
 $detailAudience = $detailAudience ?? 'public';
 $detailIsStaff = $detailAudience === 'staff';
-$detailStatus = (string)($complaint['status'] ?? 'Registered');
+$detailStatus = complaint_display_status(db(),$complaint);
 $detailStatusClass = match ($detailStatus) {
     'Resolved','Closed' => 'scd-status-success',
     'Rejected' => 'scd-status-danger',
-    'Assigned','Acknowledged','In Progress' => 'scd-status-progress',
+    'Assigned','Acknowledged','In Progress','Pending' => 'scd-status-progress',
     'Reopened' => 'scd-status-warning',
     default => 'scd-status-neutral',
 };
@@ -131,7 +131,7 @@ $detailFileSize = static function ($bytes): string {
               ?>
               <li class="scd-event">
                 <span class="scd-event-dot" aria-hidden="true"></span>
-                <div class="scd-event-top"><strong><?php echo e($detailDash($item['new_status']??null)); ?></strong><time datetime="<?php echo e($item['changed_at']??''); ?>"><?php echo e($detailDate($item['changed_at']??null)); ?></time></div>
+                <div class="scd-event-top"><strong><?php echo e($detailDash(match($item['new_status']??''){ 'Assigned','Acknowledged','In Progress'=>'Pending','Resolved'=>'Closed',default=>$item['new_status']??null })); ?></strong><time datetime="<?php echo e($item['changed_at']??''); ?>"><?php echo e($detailDate($item['changed_at']??null)); ?></time></div>
                 <?php if ($actorLabel!==''): ?><span class="scd-event-actor"><i class="bi bi-person-circle" aria-hidden="true"></i><?= e($actorLabel) ?> · Responsible officer</span><?php endif; ?>
                 <?php if (trim((string)($item['remarks']??''))!==''): ?><p class="scd-event-remarks"><?= nl2br(e($item['remarks'])) ?></p><?php endif; ?>
                 <?php include __DIR__.'/complaint-evidence-display.php'; ?>
