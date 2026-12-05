@@ -386,14 +386,16 @@ $detailFileSize = static function ($bytes): string {
           <?php if (!empty($complaint['closed_at'])): ?><div><dt>Closed on</dt><dd><?= e($detailDate($complaint['closed_at'])) ?></dd></div><?php endif; ?>
         </dl>
       </section>
-      <?php if ($closureAttachments): ?>
       <section class="scd-panel scd-closure-gallery" aria-labelledby="scd-closure-evidence-title">
         <div class="scd-section-title"><span class="scd-section-icon"><i class="bi bi-check2-circle"></i></span><div><h2 id="scd-closure-evidence-title">Closed Attachments</h2></div>
           <span class="scd-count"><?php echo count($closureAttachments); ?> file<?php echo count($closureAttachments)===1?'':'s'; ?></span>
         </div>
-        <?php $renderAttachmentCards($closureAttachments, true); ?>
+        <?php if (!$closureAttachments): ?>
+          <div class="scd-compact-empty"><i class="bi bi-paperclip"></i> No attachments uploaded</div>
+        <?php else: ?>
+          <?php $renderAttachmentCards($closureAttachments, true); ?>
+        <?php endif; ?>
       </section>
-      <?php endif; ?>
 
       <section class="scd-panel" aria-labelledby="scd-officer-remarks-title">
         <div class="scd-section-title"><span class="scd-section-icon"><i class="bi bi-chat-left-text"></i></span><div><h2 id="scd-officer-remarks-title"><?= $detailIsStaff?'Officer Remarks':'Latest Update' ?></h2></div></div>
