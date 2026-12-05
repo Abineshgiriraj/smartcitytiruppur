@@ -36,6 +36,21 @@ function complaint_display_status(PDO $pdo,array $complaint): string {
     $q->execute([(int)$complaint['id']]);
     return (string)($q->fetchColumn()?:$complaint['status']);
 }
+// Officer workload presentation: assignment means work is pending even before first view.
+// Keep the citizen-facing first-view status and the stored complaint enum unchanged.
+function complaint_officer_display_status_sql(PDO $pdo, string $alias='c'): string {
+    $normal=complaint_display_status_sql($pdo,$alias);
+    return "(CASE WHEN $alias.assigned_officer_id > 0
+        AND $alias.status IN ('Registered','Assigned','Acknowledged','In Progress') THEN 'Pending'
+        ELSE $normal END)";
+}
+function complaint_officer_display_status(PDO $pdo,array $complaint): string {
+    if ((int)($complaint['assigned_officer_id']??0)>0
+        && in_array($complaint['status']??'', ['Registered','Assigned','Acknowledged','In Progress'],true)) {
+        return 'Pending';
+    }
+    return complaint_display_status($pdo,$complaint);
+}
 function complaint_record_first_view(PDO $pdo,array $complaint,int $actor): void {
     $rollout=complaint_view_rollout($pdo);
     if (!$rollout || $actor<=0) return;
