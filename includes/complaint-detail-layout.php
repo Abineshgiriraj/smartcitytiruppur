@@ -172,9 +172,9 @@ $detailFileSize = static function ($bytes): string {
 
       <?php
       $closureAttachments = $closureAttachments ?? [];
-      $renderAttachmentCards = static function (array $items) use ($detailAttachmentUrl, $detailDash, $detailFileSize, $detailIsStaff, $complaint): void {
+      $renderAttachmentCards = static function (array $items, bool $gallery = false) use ($detailAttachmentUrl, $detailDash, $detailFileSize, $detailIsStaff, $complaint): void {
         ?>
-        <div class="scd-files">
+        <div class="scd-files<?php echo $gallery ? ' scd-user-gallery' : ''; ?>">
           <?php foreach ($items as $attachment):
             $isImage=str_starts_with((string)($attachment['mime_type']??''),'image/');
             $isPdf=(string)($attachment['mime_type']??'')==='application/pdf';
@@ -190,6 +190,23 @@ $detailFileSize = static function ($bytes): string {
             $fileName=$detailDash($attachment['original_name']??null);
             $isStaffOnlyDoc = $detailIsStaff && array_key_exists('public', $attachment) && empty($attachment['public']);
           ?>
+            <?php if ($gallery && $isImage): ?>
+              <figure class="scd-user-photo">
+                <a class="scd-user-photo-link" href="<?php echo e($inlineUrl); ?>" target="_blank" rel="noopener"
+                   data-title="<?php echo e($fileName); ?>" data-download="<?php echo e($downloadUrl); ?>"
+                   onclick="if (typeof openComplaintImageModal === 'function') { openComplaintImageModal(this.href, this.dataset.title, this.dataset.download); return false; }"
+                   aria-label="View attachment <?php echo e($fileName); ?>">
+                  <img src="<?php echo e($inlineUrl); ?>" alt="<?php echo e($fileName); ?>" loading="lazy">
+                </a>
+                <figcaption class="scd-user-photo-caption">
+                  <?php if ($isStaffOnlyDoc): ?><small>Staff only</small><?php endif; ?>
+                  <a href="<?php echo e($downloadUrl); ?>" class="scd-file-download" title="Download attachment" aria-label="Download <?php echo e($fileName); ?>" download>
+                    <i class="bi bi-download" aria-hidden="true"></i>
+                  </a>
+                </figcaption>
+              </figure>
+              <?php continue; ?>
+            <?php endif; ?>
             <div class="scd-file <?php echo $isImage ? 'scd-file-with-image' : ''; ?>">
               <?php if ($isImage): ?>
                 <div class="scd-file-preview-wrap">
@@ -219,14 +236,24 @@ $detailFileSize = static function ($bytes): string {
       };
       ?>
 
+      <style>
+        .scd .scd-user-gallery{grid-template-columns:repeat(auto-fill,minmax(min(100%,210px),1fr));gap:16px;align-items:start}
+        .scd .scd-user-photo{margin:0;min-width:0;max-width:220px}
+        .scd .scd-user-photo-link{display:block;width:100%;border:1px solid #d4e2eb;padding:3px;border-radius:5px;background:#fff;cursor:zoom-in}
+        .scd .scd-user-photo-link img{display:block;width:100%;height:auto;max-height:270px;object-fit:contain}
+        .scd .scd-user-photo-link:focus-visible{outline:2px solid #2381ac;outline-offset:3px}
+        .scd .scd-user-photo-caption{display:flex;align-items:center;justify-content:flex-end;gap:8px}
+        .scd .scd-user-photo-caption small{margin-right:auto;color:#52677a}
+        .scd .scd-user-gallery>.scd-file{grid-column:1/-1}
+      </style>
       <section class="scd-panel" aria-labelledby="scd-attachments-title">
-        <div class="scd-section-title"><span class="scd-section-icon"><i class="bi bi-paperclip"></i></span><div><small>SUPPORTING EVIDENCE</small><h2 id="scd-attachments-title">Citizen &amp; Historical Attachments</h2></div>
+        <div class="scd-section-title"><span class="scd-section-icon"><i class="bi bi-paperclip"></i></span><div><h2 id="scd-attachments-title">User Attachments</h2></div>
           <span class="scd-count"><?php echo count($attachments); ?> file<?php echo count($attachments)===1?'':'s'; ?></span>
         </div>
         <?php if (!$attachments): ?>
           <div class="scd-compact-empty"><i class="bi bi-paperclip"></i> No attachments uploaded</div>
         <?php else: ?>
-          <?php $renderAttachmentCards($attachments); ?>
+          <?php $renderAttachmentCards($attachments, true); ?>
         <?php endif; ?>
       </section>
 
