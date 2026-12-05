@@ -10,7 +10,7 @@ $officerId = (int)$officer['id'];
 $pageTitle = 'Officer Dashboard';
 
 // 1. KPI Counts
-$displaySql=complaint_display_status_sql(db());
+$displaySql=complaint_officer_display_status_sql(db());
 $kpiStmt = db()->prepare("
     SELECT COUNT(*) AS total_count,
       SUM($displaySql='Registered') AS registered_count,
@@ -280,13 +280,11 @@ include __DIR__ . '/../includes/employee-header.php';
                                     $dueText = '<span class="badge bg-warning text-dark">Due in ' . max(1, $diffHours) . 'h</span>';
                                 }
                             }
-                            $statusBadgeClass = match($c['status']) {
-                                'Assigned' => 'bg-warning text-dark',
-                                 'Acknowledged' => 'bg-primary text-white',
-                                'In Progress' => 'bg-info text-dark',
-                                'Reopened' => 'bg-danger',
-                                'Resolved' => 'bg-success',
-                                'Closed' => 'bg-secondary',
+                            $officerDisplayStatus = complaint_officer_display_status(db(),$c);
+                            $statusBadgeClass = match($officerDisplayStatus) {
+                                'Pending' => 'bg-warning text-dark',
+                                'Reopened', 'Rejected' => 'bg-danger',
+                                'Closed' => 'bg-success',
                                 default => 'bg-secondary'
                             };
                         ?>
@@ -309,7 +307,7 @@ include __DIR__ . '/../includes/employee-header.php';
                                 <div>Zone <?php echo e($c['zone_no']); ?> &bull; Ward <?php echo e($c['ward_no']); ?></div>
                             </td>
                             <td>
-                                <span class="badge <?php echo $statusBadgeClass; ?> px-2 py-1"><?php echo e(complaint_display_status(db(),$c)); ?></span>
+                                <span class="badge <?php echo $statusBadgeClass; ?> px-2 py-1"><?php echo e($officerDisplayStatus); ?></span>
                             </td>
                             <td>
                                 <?php echo $dueText; ?>
