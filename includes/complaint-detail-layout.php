@@ -115,8 +115,9 @@ $detailFileSize = static function ($bytes): string {
         </dl>
       </section>
 
+      <?php if ($detailIsStaff): ?>
       <section class="scd-panel scd-timeline-panel" aria-labelledby="scd-timeline-title">
-        <div class="scd-section-title"><span class="scd-section-icon"><i class="bi bi-clock-history"></i></span><div><small><?= 'COMPLAINT UPDATES' ?></small><h2 id="scd-timeline-title">Officer Remarks &amp; Progress</h2></div>
+        <div class="scd-section-title"><span class="scd-section-icon"><i class="bi bi-clock-history"></i></span><div><small><?= 'COMPLAINT UPDATES' ?></small><h2 id="scd-timeline-title">Complaint Activity</h2></div>
           <span class="scd-count"><?= count($detailPublicHistory) ?> updates</span>
         </div>
         <?php if (!$detailPublicHistory): ?>
@@ -140,34 +141,34 @@ $detailFileSize = static function ($bytes): string {
         <?php endif; ?>
       </section>
 
-      <?php if ($detailIsStaff): ?>
-        <details class="scd-panel scd-internal-history">
-          <summary class="fw-bold">Internal activity &amp; remark review</summary>
-          <?php if (!empty($canReviewRemarks)): ?><p class="small text-muted mt-2">Review older officer remarks here. Publish only the actual updates intended for citizens.</p><?php endif; ?>
-          <ol class="scd-timeline mt-3">
-          <?php foreach (array_reverse($history) as $item): ?>
-            <li class="scd-event"><span class="scd-event-dot"></span><div class="scd-event-top"><strong><?= e($item['new_status']??'Updated') ?></strong><time><?= e($detailDate($item['changed_at']??null)) ?></time></div>
-            <span class="scd-event-actor">Updated by: <?= e(($item['full_name']??'')?:'System') ?></span>
-            <?php if (!empty($item['remarks'])): ?><p class="scd-event-remarks"><?= nl2br(e($item['remarks'])) ?></p><?php endif; ?>
-                 <?php if ($detailIsStaff && !empty($item['changed_by']) && trim((string)($item['remarks']??''))!==''): ?>
-                   <?php $remarkPublished = ($item['remark_visibility']??'')==='citizen_remark_published'; ?>
-                   <small class="text-muted"><?= $remarkPublished ? 'Published to citizens' : (($item['remark_visibility']??'')==='citizen_remark_private' ? 'Internal only' : 'Legacy / not explicitly reviewed') ?></small>
-                   <?php if (!empty($canReviewRemarks)): ?>
-                     <form method="post" class="mt-2 no-print" onsubmit="return confirm('Change remark visibility? Publish only citizen-facing text without confidential details.');">
-                       <?= csrf_field() ?>
-                       <input type="hidden" name="id" value="<?= (int)$complaint['id'] ?>">
-                       <input type="hidden" name="action" value="review_remark_visibility">
-                       <input type="hidden" name="history_id" value="<?= (int)$item['id'] ?>">
-                       <button class="btn btn-sm btn-outline-secondary" name="remark_visibility" value="<?= $remarkPublished ? 'private' : 'publish' ?>" type="submit"><?= $remarkPublished ? 'Make internal' : 'Publish reviewed remark' ?></button>
-                       <?php if (!$remarkPublished && empty($item['remark_visibility'])): ?><button class="btn btn-sm btn-outline-secondary" type="submit" name="remark_visibility" value="private">Keep internal</button><?php endif; ?>
-                     </form>
-                   <?php endif; ?>
-                 <?php endif; ?>
-
-            </li>
-          <?php endforeach; ?>
-          </ol>
-        </details>
+      <?php else: ?>
+      <section class="scd-panel" aria-labelledby="scd-public-progress-title">
+        <div class="scd-section-title"><span class="scd-section-icon"><i class="bi bi-clock-history"></i></span><div><h2 id="scd-public-progress-title">Complaint Progress</h2></div></div>
+        <?php
+          $publicStatusMessage = match ($detailStatus) {
+              'Registered' => 'Your complaint has been received.',
+              'Assigned' => 'Your complaint has been assigned to the responsible officer.',
+              'Acknowledged', 'In Progress', 'Pending' => 'Your complaint is awaiting completion.',
+              'Resolved' => 'Your complaint has been marked as resolved.',
+              'Closed' => 'Your complaint has been closed.',
+              'Rejected' => 'Your complaint has been rejected.',
+              'Reopened' => 'Your complaint has been reopened for further action.',
+              default => 'Please refer to the current complaint status.',
+          };
+        ?>
+        <div class="scd-event-top"><strong><?= e($detailStatus) ?></strong></div>
+        <p class="scd-event-remarks"><?= e($publicStatusMessage) ?></p>
+        <?php if ($detailLatestRemark): ?>
+          <div class="scd-subsection">
+            <h3>Officer Update</h3>
+            <p class="scd-event-remarks"><?= nl2br(e($detailLatestRemark['remarks'])) ?></p>
+            <p class="small text-muted mb-0"><?= e($detailDate($detailLatestRemark['changed_at']??null)) ?></p>
+          </div>
+        <?php endif; ?>
+        <?php foreach (array_reverse($detailPublicHistory) as $item): ?>
+          <?php include __DIR__.'/complaint-evidence-display.php'; ?>
+        <?php endforeach; ?>
+      </section>
       <?php endif; ?>
 
       <?php
@@ -370,7 +371,7 @@ $detailFileSize = static function ($bytes): string {
       <?php if (!$detailIsStaff && $detailOfficerPhone===''): ?><p class="small text-muted mt-3 mb-0"><a href="<?= e(url('department-contacts.php')) ?>">Municipal department contacts</a></p><?php endif; ?>
     </section>
 
-      <?php include __DIR__.'/complaint-journey-layout.php'; ?>
+      <?php if ($detailIsStaff) include __DIR__.'/complaint-journey-layout.php'; ?>
       <section class="scd-panel" aria-labelledby="scd-info-title">
         <div class="scd-section-title"><span class="scd-section-icon"><i class="bi bi-clipboard"></i></span><div><h2 id="scd-info-title">Complaint Information</h2></div></div>
         <dl class="scd-details">
@@ -383,6 +384,7 @@ $detailFileSize = static function ($bytes): string {
           <?php if (!empty($complaint['closed_at'])): ?><div><dt>Closed on</dt><dd><?= e($detailDate($complaint['closed_at'])) ?></dd></div><?php endif; ?>
         </dl>
       </section>
+      <?php if ($detailIsStaff && $detailLatestRemark): ?>
       <section class="scd-panel" aria-labelledby="scd-latest-remark-title">
         <div class="scd-section-title"><span class="scd-section-icon"><i class="bi bi-chat-left-text"></i></span><div><h2 id="scd-latest-remark-title">Latest Remark</h2></div></div>
         <?php if ($detailLatestRemark): ?>
@@ -391,6 +393,7 @@ $detailFileSize = static function ($bytes): string {
           <p class="small text-muted mb-0"><?= e($detailDate($detailLatestRemark['changed_at'])) ?></p>
         <?php else: ?><p class="small text-muted mb-0">No published officer remark yet.</p><?php endif; ?>
       </section>
+      <?php endif; ?>
       <?php if ($closureAttachments): ?>
       <section class="scd-panel scd-closure-gallery" aria-labelledby="scd-closure-evidence-title">
         <div class="scd-section-title"><span class="scd-section-icon"><i class="bi bi-check2-circle"></i></span><div><h2 id="scd-closure-evidence-title">Closed Attachments</h2></div>
