@@ -173,29 +173,6 @@ $detailFileSize = static function ($bytes): string {
         </ol>
       </section>
 
-      <section class="scd-panel" aria-labelledby="scd-officer-remarks-title">
-        <div class="scd-section-title"><span class="scd-section-icon"><i class="bi bi-chat-left-text"></i></span><div><h2 id="scd-officer-remarks-title"><?= $detailIsStaff?'Officer Remarks':'Latest Update' ?></h2></div></div>
-        <?php if (!$detailRemarkEntries): ?>
-          <div class="scd-compact-empty">No officer update yet.</div>
-        <?php else: ?>
-          <?php foreach ($detailRemarkEntries as $entry): $item=$entry['event']; ?>
-            <div class="scd-remark-entry">
-              <?php if ($entry['show_remark']): ?>
-                <strong class="scd-remark-officer"><?= e(trim((string)($item['officer_name']??''))!==''?$item['officer_name']:'Municipal staff update') ?></strong>
-                <div class="scd-remark-meta">
-                  <?php if (!empty($item['designation'])): ?><span><?= e($item['designation']) ?></span><?php endif; ?>
-                  <?php if (!empty($item['changed_at'])): ?><time><?= e($detailDate($item['changed_at'])) ?></time><?php endif; ?>
-                </div>
-                <p class="scd-event-remarks"><?= nl2br(e($item['remarks'])) ?></p>
-              <?php elseif (!empty($item['changed_at'])): ?>
-                <div class="scd-remark-meta"><time><?= e($detailDate($item['changed_at'])) ?></time></div>
-              <?php endif; ?>
-              <?php include __DIR__.'/complaint-evidence-display.php'; ?>
-            </div>
-          <?php endforeach; ?>
-        <?php endif; ?>
-      </section>
-
       <?php
       $closureAttachments = $closureAttachments ?? [];
       $renderAttachmentCards = static function (array $items, bool $gallery = false) use ($detailAttachmentUrl, $detailDash, $detailFileSize, $detailIsStaff, $complaint): void {
@@ -417,6 +394,29 @@ $detailFileSize = static function ($bytes): string {
         <?php $renderAttachmentCards($closureAttachments, true); ?>
       </section>
       <?php endif; ?>
+
+      <section class="scd-panel" aria-labelledby="scd-officer-remarks-title">
+        <div class="scd-section-title"><span class="scd-section-icon"><i class="bi bi-chat-left-text"></i></span><div><h2 id="scd-officer-remarks-title"><?= $detailIsStaff?'Officer Remarks':'Latest Update' ?></h2></div></div>
+        <?php if (!$detailRemarkEntries): ?>
+          <div class="scd-compact-empty">No officer update yet.</div>
+        <?php else: ?>
+          <?php foreach ($detailRemarkEntries as $entry): $item=$entry['event']; ?>
+            <div class="scd-remark-entry">
+              <?php if ($entry['show_remark']): ?>
+                <strong class="scd-remark-officer"><?= e(trim((string)($item['officer_name']??''))!==''?$item['officer_name']:'Municipal staff update') ?></strong>
+                <div class="scd-remark-meta">
+                  <?php if (!empty($item['designation'])): ?><span><?= e($item['designation']) ?></span><?php endif; ?>
+                  <?php if (!empty($item['changed_at'])): ?><time><?= e($detailDate($item['changed_at'])) ?></time><?php endif; ?>
+                </div>
+                <p class="scd-event-remarks"><?= nl2br(e($item['remarks'])) ?></p>
+              <?php elseif (!empty($item['changed_at'])): ?>
+                <div class="scd-remark-meta"><time><?= e($detailDate($item['changed_at'])) ?></time></div>
+              <?php endif; ?>
+              <?php include __DIR__.'/complaint-evidence-display.php'; ?>
+            </div>
+          <?php endforeach; ?>
+        <?php endif; ?>
+      </section>
 
     </aside>
   </div>
