@@ -215,7 +215,7 @@ include __DIR__ . '/../includes/employee-header.php';
                         </td>
                         <td>
                             <div><?php echo e($c['citizen_name']); ?></div>
-                            <small class="text-muted"><?php echo e($c['mobile_no'] ? mask_mobile($c['mobile_no']) : '-'); ?></small>
+                            <small class="text-muted"><?php echo e($c['mobile_no'] ?: '-'); ?></small>
                         </td>
                         <td><?php echo e($c['category_name']); ?></td>
                         <td>Zone <?php echo e($c['zone_no']); ?> &bull; Ward <?php echo e($c['ward_no']); ?></td>
@@ -301,7 +301,7 @@ include __DIR__ . '/../includes/employee-header.php';
                             </td>
                             <td>
                                 <div class="fw-medium"><?php echo e($c['citizen_name']); ?></div>
-                                <small class="text-muted"><?php echo e($c['mobile_no'] ? mask_mobile($c['mobile_no']) : '-'); ?></small>
+                                <small class="text-muted"><?php echo e($c['mobile_no'] ?: '-'); ?></small>
                             </td>
                             <td>
                                 <div class="fw-medium"><?php echo e($c['category_name']); ?></div>

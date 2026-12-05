@@ -326,7 +326,7 @@ include __DIR__ . '/../includes/employee-header.php';
                                   <div class="small text-muted mt-1">View-only access retained</div>
                                 <?php else: ?>
                                   <div class="fw-medium"><?php echo e($c['citizen_name']); ?></div>
-                                  <div class="text-muted small"><?php echo e($c['mobile_no'] ? mask_mobile($c['mobile_no']) : '-'); ?></div>
+                                  <div class="text-muted small"><?php echo e($c['mobile_no'] ?: '-'); ?></div>
                                 <?php endif; ?>
                             </td>
                             <td>
