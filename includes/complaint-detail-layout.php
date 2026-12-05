@@ -26,6 +26,45 @@ $detailDash = static function ($value): string {
 $detailOwnerVerified = $detailIsStaff
     || ((string)($_SESSION['otp_verified_mobile']['tracking'] ?? '') !== ''
         && hash_equals((string)($complaint['mobile_no'] ?? ''),(string)$_SESSION['otp_verified_mobile']['tracking']));
+$detailNativeReviews = [];
+$detailLegacyReviews = [];
+$detailNativeFeedbackError = false;
+$detailLegacyFeedbackError = false;
+if ($detailOwnerVerified) {
+    try {
+        $nativeReviewQuery = db()->prepare(
+            'SELECT id, rating, feedback_text, created_at FROM feedback WHERE complaint_id=? ORDER BY created_at DESC,id DESC'
+        );
+        $nativeReviewQuery->execute([(int)$complaint['id']]);
+        $detailNativeReviews = $nativeReviewQuery->fetchAll(PDO::FETCH_ASSOC);
+    } catch (Throwable $error) {
+        $detailNativeFeedbackError = true;
+        log_message('Complaint feedback lookup failed: '.$error->getMessage());
+    }
+    try {
+        // Both the original complaint ID and reference must be verified.
+        // EXISTS prevents duplicated reviews if the raw complaint snapshot has duplicate rows.
+        $legacyReviewQuery = db()->prepare(
+            "SELECT r.ReviewandRatingID AS id,
+                    CASE WHEN TRIM(r.Rating) IN ('1','2','3','4','5')
+                         THEN CAST(TRIM(r.Rating) AS UNSIGNED) ELSE NULL END AS rating,
+                    r.Remarks AS feedback_text,
+                    CASE WHEN r.EntryDate IS NULL OR r.EntryDate < '2000-01-01'
+                         THEN NULL ELSE r.EntryDate END AS created_at
+             FROM raw_reviewandrating r
+             JOIN complaints c ON c.id=r.ComplaintID AND c.is_deleted=0
+             WHERE c.id=? AND c.reference_no=?
+               AND EXISTS (SELECT 1 FROM raw_complaints rc
+                           WHERE rc.ComplaintID=c.id AND rc.ComplaintReferenceNo=c.reference_no)
+             ORDER BY created_at DESC,r.ReviewandRatingID DESC"
+        );
+        $legacyReviewQuery->execute([(int)$complaint['id'],(string)$complaint['reference_no']]);
+        $detailLegacyReviews = $legacyReviewQuery->fetchAll(PDO::FETCH_ASSOC);
+    } catch (Throwable $error) {
+        $detailLegacyFeedbackError = true;
+        log_message('Historical complaint feedback lookup failed: '.$error->getMessage());
+    }
+}
 $detailArea = $detailDash($complaint['zone_no']??null).' · '.$detailDash($complaint['ward_no']??null);
 $detailCitizenContactPublic = (bool)($detailCitizenContactPublic??false);
 $detailPhone = $detailDash($complaint['mobile_no']??null);
@@ -320,14 +359,36 @@ $detailFileSize = static function ($bytes): string {
       });
       </script>
 
-      <?php if (!$detailIsStaff && ($canReopen || in_array($detailStatus,['Resolved','Closed'],true))): ?>
+      <?php if ($detailIsStaff || $detailNativeReviews || $detailLegacyReviews ||
+          $detailNativeFeedbackError || $detailLegacyFeedbackError ||
+          (!$detailIsStaff && (!empty($canReopen) || in_array($detailStatus,['Resolved','Closed'],true)))): ?>
       <section class="scd-panel" aria-labelledby="scd-feedback-title">
         <div class="scd-section-title"><span class="scd-section-icon"><i class="bi bi-star"></i></span><div><small>YOUR EXPERIENCE</small><h2 id="scd-feedback-title">Citizen Feedback</h2></div></div>
-        <?php if ($complaintFeedback): ?>
-          <div class="scd-feedback-existing"><div class="scd-stars" aria-label="<?php echo (int)$complaintFeedback['rating']; ?> out of 5 stars">
-            <?php for($i=1;$i<=5;$i++): ?><i class="bi bi-star<?php echo $i<=(int)$complaintFeedback['rating']?'-fill':''; ?>"></i><?php endfor; ?>
-          </div><p><?php echo nl2br(e($complaintFeedback['feedback_text'])); ?></p></div>
-        <?php else: ?>
+        <?php if ($detailNativeFeedbackError || $detailLegacyFeedbackError): ?>
+          <div class="scd-compact-empty">Some feedback is temporarily unavailable.</div>
+        <?php endif; ?>
+        <?php foreach (['New Portal'=>$detailNativeReviews,'Old Portal'=>$detailLegacyReviews] as $reviewSource=>$reviewRows): ?>
+          <?php foreach ($reviewRows as $review): ?>
+            <div class="scd-feedback-existing scd-remark-entry">
+              <div class="scd-remark-meta"><strong><?= e($reviewSource) ?></strong>
+                <span><?= e($review['created_at'] ? $detailDate($review['created_at']) : 'Original date unavailable') ?></span>
+              </div>
+              <?php $reviewRating=(int)($review['rating']??0); ?>
+              <?php if ($reviewRating>=1 && $reviewRating<=5): ?>
+                <div class="scd-stars" aria-label="<?= $reviewRating ?> out of 5 stars">
+                  <?php for($i=1;$i<=5;$i++): ?><i aria-hidden="true" class="bi bi-star<?= $i<=$reviewRating?'-fill':'' ?>"></i><?php endfor; ?>
+                  <span><?= $reviewRating ?>/5</span>
+                </div>
+              <?php else: ?><div class="small text-muted">No rating provided</div><?php endif; ?>
+              <?php if ($detailIsStaff || $reviewSource==='New Portal'): ?>
+                <?php if (trim((string)($review['feedback_text']??''))!==''): ?><p><?= nl2br(e($review['feedback_text'])) ?></p><?php endif; ?>
+              <?php else: ?><p class="small text-muted">Historical remarks are available to authorized municipal staff.</p><?php endif; ?>
+            </div>
+          <?php endforeach; ?>
+        <?php endforeach; ?>
+        <?php if (!$detailOwnerVerified && !empty($complaintFeedback)): ?>
+          <div class="scd-compact-empty">Feedback has been submitted. Verify your mobile number to view your feedback.</div>
+        <?php elseif (!$detailIsStaff && empty($complaintFeedback) && !$detailNativeFeedbackError && in_array($detailStatus,['Resolved','Closed'],true)): ?>
           <form method="post" class="scd-form">
             <?php echo csrf_field(); ?>
             <input type="hidden" name="reference_no" value="<?php echo e($complaint['reference_no']); ?>">
@@ -340,7 +401,10 @@ $detailFileSize = static function ($bytes): string {
             <button class="btn btn-primary mt-3" type="submit"><i class="bi bi-send me-1"></i>Submit feedback</button>
           </form>
         <?php endif; ?>
-        <?php if($canReopen): ?>
+        <?php if ($detailIsStaff && !$detailNativeReviews && !$detailLegacyReviews && !$detailNativeFeedbackError && !$detailLegacyFeedbackError): ?>
+          <div class="scd-compact-empty">No feedback submitted yet.</div>
+        <?php endif; ?>
+        <?php if(!$detailIsStaff && !empty($canReopen)): ?>
           <div class="scd-subsection scd-reopen">
             <h3>Need to reopen this complaint?</h3>
             <p>Not satisfied with the resolution? You can request a reopening within the permitted time.</p>
