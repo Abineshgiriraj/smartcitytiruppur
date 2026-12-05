@@ -158,21 +158,6 @@ $detailFileSize = static function ($bytes): string {
         .scd .scd-status-milestone .scd-event-top strong{font-size:1rem}
         .scd .scd-status-milestone .scd-event-remarks{margin-top:7px}
       </style>
-      <section class="scd-panel scd-timeline-panel" aria-labelledby="scd-timeline-title">
-        <div class="scd-section-title"><span class="scd-section-icon"><i class="bi bi-clock-history"></i></span><div><h2 id="scd-timeline-title">Complaint Status</h2></div></div>
-        <ol class="scd-timeline">
-          <?php foreach ($detailMilestones as $milestone): ?>
-            <li class="scd-event scd-status-milestone">
-              <span class="scd-event-dot" aria-hidden="true"></span>
-              <div class="scd-event-top"><strong><?= e($milestone['status']) ?></strong>
-                <?php if ($milestone['at']): ?><time datetime="<?= e($milestone['at']) ?>"><?= e($detailDate($milestone['at'])) ?></time><?php endif; ?>
-              </div>
-              <p class="scd-event-remarks"><?= e($detailMilestoneMessages[$milestone['status']]??'Complaint status updated.') ?></p>
-            </li>
-          <?php endforeach; ?>
-        </ol>
-      </section>
-
       <?php
       $closureAttachments = $closureAttachments ?? [];
       $renderAttachmentCards = static function (array $items, bool $gallery = false) use ($detailAttachmentUrl, $detailDash, $detailFileSize, $detailIsStaff, $complaint): void {
@@ -263,6 +248,21 @@ $detailFileSize = static function ($bytes): string {
         <?php else: ?>
           <?php $renderAttachmentCards($attachments, true); ?>
         <?php endif; ?>
+      </section>
+
+      <section class="scd-panel scd-timeline-panel" aria-labelledby="scd-timeline-title">
+        <div class="scd-section-title"><span class="scd-section-icon"><i class="bi bi-clock-history"></i></span><div><h2 id="scd-timeline-title">Complaint Status</h2></div></div>
+        <ol class="scd-timeline">
+          <?php foreach ($detailMilestones as $milestone): ?>
+            <li class="scd-event scd-status-milestone">
+              <span class="scd-event-dot" aria-hidden="true"></span>
+              <div class="scd-event-top"><strong><?= e($milestone['status']) ?></strong>
+                <?php if ($milestone['at']): ?><time datetime="<?= e($milestone['at']) ?>"><?= e($detailDate($milestone['at'])) ?></time><?php endif; ?>
+              </div>
+              <p class="scd-event-remarks"><?= e($detailMilestoneMessages[$milestone['status']]??'Complaint status updated.') ?></p>
+            </li>
+          <?php endforeach; ?>
+        </ol>
       </section>
 
       <!-- Lightbox / Modal for Large Image View -->
