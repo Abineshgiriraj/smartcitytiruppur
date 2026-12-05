@@ -24,9 +24,14 @@ $assert = static function (bool $cond, string $label) use (&$failures): void {
 // 1. Unified repository & filter / pagination verification
 $resAll = feedback_query_unified($pdo, ['type' => 'all', 'portal' => 'all', 'status' => 'all', 'rating' => 'all', 'classification' => 'all', 'q' => ''], 1, 25);
 $assert(count($resAll['items']) === 25, 'Default page size 25 returns 25 rows');
+$feedbackCount = (int)$pdo->query('SELECT COUNT(*) FROM feedback')->fetchColumn();
+$assert($feedbackCount === 129, 'Active feedback table cleaned down to 129 rows (99 genuine + 30 manual review)');
 $assert($resAll['summary']['total_genuine'] === 955, 'Total genuine count equals 955 (99 website + 856 complaint reviews)');
 $assert($resAll['summary']['requires_review'] === 105, 'Requires review count equals 105 (30 website + 75 complaint)');
-$assert($resAll['summary']['proposed_removal'] === 3031, 'Proposed removal count equals 3031 (3014 feedback + 17 test legacy reviews)');
+$assert($resAll['summary']['proposed_removal'] === 0, 'Zero flagged test/spam/scanner records remain active after cleanup');
+$assert($resAll['total_matching'] === 1060, 'Unified active view shows exact 1060 genuine + review records');
+$archiveCount = (int)$pdo->query('SELECT COUNT(*) FROM feedback_cleanup_archive WHERE restored_at IS NULL')->fetchColumn();
+$assert($archiveCount === 3014, 'Audit archive preserves all 3014 deleted records');
 $assert($resAll['summary']['complaint_feedback'] === 931, 'Verified + review complaint feedback equals 931');
 $assert($resAll['summary']['website_feedback'] === 129, 'Clean + review website feedback equals 129');
 
