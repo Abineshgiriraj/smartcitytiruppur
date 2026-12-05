@@ -28,28 +28,47 @@
     </div>
 </footer>
 
-<div class="floating-contact-tools" aria-label="Complaint contact methods">
-    <button class="float-contact whatsapp" type="button" data-bs-toggle="modal" data-bs-target="#whatsappModal" title="WhatsApp complaint"><i class="bi bi-whatsapp"></i></button>
-    <button class="float-contact phone" type="button" data-bs-toggle="modal" data-bs-target="#phoneModal" title="Call helpline"><i class="bi bi-telephone"></i></button>
-    <button class="float-contact email" type="button" data-bs-toggle="modal" data-bs-target="#emailModal" title="Email complaint"><i class="bi bi-envelope"></i></button>
+<?php if (($activePage ?? '') === 'home'): ?>
+<style>
+    .floating-contact-tools.home-contact-tools .float-contact {
+        width: 58px;
+        height: 58px;
+        font-size: 26px;
+        display: grid;
+        place-items: center;
+        padding: 0;
+    }
+    @media (max-width: 575.98px) {
+        .floating-contact-tools.home-contact-tools .float-contact {
+            width: 52px;
+            height: 52px;
+            font-size: 23px;
+        }
+    }
+</style>
+<?php endif; ?>
+<div class="floating-contact-tools<?php echo ($activePage ?? '') === 'home' ? ' home-contact-tools' : ''; ?>" aria-label="Complaint contact methods">
+    <button class="float-contact whatsapp" type="button" data-bs-toggle="modal" data-bs-target="#whatsappModal" title="WhatsApp complaint" aria-label="WhatsApp complaint"><i class="bi bi-whatsapp"></i></button>
+    <button class="float-contact phone" type="button" data-bs-toggle="modal" data-bs-target="#phoneModal" title="Call helpline" aria-label="Call helpline"><i class="bi bi-telephone"></i></button>
+    <button class="float-contact email" type="button" data-bs-toggle="modal" data-bs-target="#emailModal" title="Email complaint" aria-label="Email complaint"><i class="bi bi-envelope"></i></button>
 </div>
 
 <div class="modal fade public-modal" id="whatsappModal" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered"><div class="modal-content">
-        <div class="modal-header"><h2 class="modal-title h5"><i class="bi bi-whatsapp me-2"></i>7305712225</h2><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
-        <div class="modal-body"><ol><li>Write your grievance with grievance, area and contact details.</li><li>Attach a photograph when required.</li><li>Send the message to <strong>7305712225</strong>.</li></ol></div>
+        <div class="modal-header"><h2 class="modal-title h5"><i class="bi bi-whatsapp me-2"></i><a class="text-white text-decoration-underline fw-bold fs-4" href="https://wa.me/917305712225" target="_blank" rel="noopener noreferrer">7305712225</a></h2><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+        <div class="modal-body"><ol><li>Write your grievance with grievance, area and contact details.</li><li>Attach a photograph when required.</li><li>Send the message to <a class="link-primary fw-bold fs-5" href="https://wa.me/917305712225" target="_blank" rel="noopener noreferrer">7305712225</a>.</li></ol></div>
     </div></div>
 </div>
 <div class="modal fade public-modal" id="phoneModal" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered"><div class="modal-content">
-        <div class="modal-header"><h2 class="modal-title h5"><i class="bi bi-telephone me-2"></i>155304</h2><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
-        <div class="modal-body"><p class="mb-0">Call <strong>155304</strong> for suggestions and complaints.</p></div>
+        <div class="modal-header"><h2 class="modal-title h5"><i class="bi bi-telephone me-2"></i><a class="text-white text-decoration-underline fw-bold fs-4" href="tel:155304">155304</a></h2><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+        <div class="modal-body"><p class="mb-0">Call <a class="link-primary fw-bold fs-5" href="tel:155304">155304</a> for suggestions and complaints.</p></div>
     </div></div>
 </div>
 <div class="modal fade public-modal" id="emailModal" tabindex="-1" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered"><div class="modal-content">
-        <div class="modal-header"><h2 class="modal-title h5"><i class="bi bi-envelope me-2"></i>Email Complaint</h2><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
-        <div class="modal-body"><ol><li>Write the grievance and area details.</li><li>Attach a photograph when required.</li><li>Email <strong><?php echo e(setting('support_email', 'commr.tiruppur@tn.gov.in')); ?></strong>.</li></ol></div>
+        <div class="modal-header"><h2 class="modal-title h5 fs-4"><i class="bi bi-envelope me-2"></i>Email Complaint</h2><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+        <div class="modal-body"><ol><li>Write the grievance and area details.</li><li>Attach a photograph when required.</li><li>Email <a class="link-primary fw-bold fs-5 text-break" href="mailto:<?php echo e(setting('support_email', 'commr.tiruppur@tn.gov.in')); ?>"><?php echo e(setting('support_email', 'commr.tiruppur@tn.gov.in')); ?></a>.</li></ol></div>
     </div></div>
 </div>
 
