@@ -559,14 +559,21 @@ include __DIR__ . '/includes/header.php';
                 <div id="complaint-location-status" style="display: none;"></div>
 
                 <div class="row g-3">
-                    <!-- Location / Area Name (Simple Text - No Table Dropdown) -->
+                    <!-- Location / Area Name (existing text input with locality suggestions) -->
                     <div class="col-lg-6">
-                        <label class="form-label fw-semibold required">Location / Area / Landmark</label>
+                        <label class="form-label fw-semibold required" for="location_name">Location / Area / Landmark</label>
+                        <div class="position-relative">
                         <div class="input-group">
                             <span class="input-group-text bg-light"><i class="bi bi-pin-map"></i></span>
                             <input class="form-control form-control-lg" id="location_name" name="location_name"
                                    placeholder="Enter area, colony, street or landmark..."
+                                   autocomplete="off" role="combobox" aria-autocomplete="list"
+                                   aria-controls="locality-suggestions" aria-expanded="false"
                                    value="<?php echo e($old['location_name'] ?? ($old['street_name'] ?? '')); ?>" required>
+                        </div>
+                        <div id="locality-suggestions" role="listbox" aria-label="Matching localities"
+                             class="dropdown-menu shadow-sm w-100 p-1"
+                             style="position:absolute; top:100%; left:0; max-height:260px; overflow-y:auto;"></div>
                         </div>
                         <div class="form-text small">Enter your locality or nearest landmark.</div>
                     </div>
@@ -868,8 +875,7 @@ include __DIR__ . '/includes/header.php';
 })();
 </script>
 
-<script src="<?php echo e(url('assets/js/street-gps.js?v=20261124c')); ?>" defer></script>
 <script src="<?php echo e(url('assets/data/ward_boundaries.js?v=20261124')); ?>"></script>
-<script src="<?php echo e(url('assets/js/street-gps.js?v=20261124d')); ?>" defer></script>
+<script src="<?php echo e(url('assets/js/street-gps.js?v=20261205-locality')); ?>" defer></script>
 
 <?php include __DIR__ . '/includes/footer.php'; ?>
