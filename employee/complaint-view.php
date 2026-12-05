@@ -86,19 +86,21 @@ $canUpdate = ($isOfficerPortal && !$previousOfficerAccess
 
 $canReviewRemarks = !$isOfficerPortal && $canUpdate && in_array($user['role'], ['Super Admin','Admin'], true);
 
-// Officers may close/reject active cases and reopen completed/rejected ones.
-// Assigned complaints stored as Registered can be closed by their current officer.
-// Officer-initiated reopens do not consume citizens' separately limited reopen_count.
-$officerStatuses = complaint_update_status_options();
+// Field officers may only update pending work or close their currently assigned case.
+// Rejection and staff-initiated reopening are restricted to authorized intake/admin roles.
+$officerStatuses = ['Pending', 'Closed'];
+$canRejectOrReopen = !$isOfficerPortal && $canUpdate
+    && in_array($user['role'], ['Call Centre', 'Admin', 'Super Admin'], true);
+$staffStatuses = $canRejectOrReopen ? complaint_update_status_options() : $officerStatuses;
 $officerStatusTransitions = [
     'Registered' => ['Registered', 'Closed'],
-    'Assigned' => ['Assigned', 'Acknowledged', 'In Progress', 'Resolved', 'Closed', 'Rejected'],
-    'Acknowledged' => ['Acknowledged', 'In Progress', 'Resolved', 'Closed', 'Rejected'],
-    'In Progress' => ['In Progress', 'Resolved', 'Closed', 'Rejected'],
-    'Reopened' => ['Reopened', 'Acknowledged', 'In Progress', 'Resolved', 'Closed', 'Rejected'],
-    'Resolved' => ['Resolved', 'Closed', 'Rejected', 'Reopened'],
-    'Closed' => ['Reopened'],
-    'Rejected' => ['Reopened'],
+    'Assigned' => ['Assigned', 'Closed'],
+    'Acknowledged' => ['Acknowledged', 'Closed'],
+    'In Progress' => ['In Progress', 'Closed'],
+    'Reopened' => ['In Progress', 'Closed'],
+    'Resolved' => ['Closed'],
+    'Closed' => [],
+    'Rejected' => [],
 ];
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -141,6 +143,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         try {
             if(($_POST['action']??'')!=='officer_status_update') {
                 throw new RuntimeException('Only status updates are available to field officers.');
+            }
+            if (!in_array($newStatus, $officerStatuses, true)) {
+                throw new RuntimeException('Officers may only select Pending or Closed.');
             }
             if(mb_strlen($remarks)<5) {
                 throw new RuntimeException('Please enter at least five characters explaining the action taken.');
@@ -284,6 +289,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $oldStatus=$fresh['status'];
         $currentOfficer=(int)($fresh['assigned_officer_id'] ?? 0);
 
+        if (!in_array($newStatus, $staffStatuses, true)) {
+            throw new RuntimeException('Only authorized Call Centre and Admin accounts may reject or reopen complaints.');
+        }
         $newStatus=complaint_status_from_choice($newStatus,(string)$oldStatus);
         if ($newStatus===null || !in_array($newStatus, complaint_statuses(), true)) {
             throw new RuntimeException('Invalid complaint status.');
@@ -462,9 +470,9 @@ include __DIR__ . '/../includes/complaint-detail-layout.php';
     <div class="card-body p-4">
         <?php if ($isOfficerPortal && $canUpdate): ?>
           <h2><i class="bi bi-check2-square me-2"></i>Update My Complaint</h2>
-          <?php if(in_array($complaint['status'], ['Closed','Rejected'], true)): ?>
-            <div class="alert alert-info small">This case is completed. You may reopen it with remarks. The original PDF deadline is retained.</div>
-          <?php endif; ?>
+          <?php if (empty($officerStatusTransitions[$complaint['status']])): ?>
+            <div class="alert alert-info small">This complaint is read-only for officers. Contact the Call Centre or Admin if it needs to be reopened.</div>
+          <?php else: ?>
             <form method="post" enctype="multipart/form-data" class="row g-3">
               <?php echo csrf_field(); ?>
               <input type="hidden" name="id" value="<?php echo $complaintId; ?>">
@@ -479,7 +487,7 @@ include __DIR__ . '/../includes/complaint-detail-layout.php';
                     ><?php echo e($status); ?></option>
                   <?php endforeach; ?>
                 </select>
-                <div class="form-text">Assigned complaints appear as Pending. You can close your assigned complaints, reject where permitted, or reopen completed complaints.</div>
+                <div class="form-text">Assigned complaints appear as Pending. You can update or close your assigned complaints.</div>
               </div>
               <div class="col-md-6">
                 <label class="form-label fw-bold" for="officer-remarks">Remarks</label>
@@ -492,6 +500,7 @@ include __DIR__ . '/../includes/complaint-detail-layout.php';
                 <button type="submit" class="btn btn-primary w-100">Save Update</button>
               </div>
             </form>
+          <?php endif; ?>
         <?php elseif ($canUpdate): ?>
             <h2>Update Complaint</h2>
             <div class="alert alert-warning small">New officer assignments require valid department/category/ward maps and the exact PDF stage role.
@@ -499,7 +508,7 @@ include __DIR__ . '/../includes/complaint-detail-layout.php';
             <form method="post" enctype="multipart/form-data" class="row g-3">
                 <?php echo csrf_field(); ?><input type="hidden" name="id" value="<?php echo $complaintId; ?>">
                 <div class="col-md-4"><label class="form-label">Assigned Officer</label><select class="form-select" name="assigned_officer_id"><option value="">Unassigned</option><?php foreach ($officers as $officer): ?><option value="<?php echo (int)$officer['id']; ?>" <?php echo (int)$complaint['assigned_officer_id'] === (int)$officer['id'] ? 'selected' : ''; ?>><?php echo e($officer['officer_name']); ?></option><?php endforeach; ?></select></div>
-                <div class="col-md-3"><label class="form-label">Status</label><select class="form-select" name="status"><?php foreach (complaint_update_status_options() as $statusItem): ?><option value="<?= e($statusItem) ?>" <?= ($viewDisplayStatus===$statusItem || ($viewDisplayStatus==='Registered' && $statusItem==='Pending'))?'selected':'' ?> <?= complaint_status_from_choice($statusItem,(string)$complaint['status'])===null?'disabled':'' ?>><?php echo e($statusItem); ?></option><?php endforeach; ?></select></div>
+                <div class="col-md-3"><label class="form-label">Status</label><select class="form-select" name="status" required><?php if (!in_array($viewDisplayStatus,$staffStatuses,true) && $viewDisplayStatus !== 'Registered'): ?><option value="" selected disabled><?= e($viewDisplayStatus) ?> (current)</option><?php endif; ?><?php foreach ($staffStatuses as $statusItem): ?><option value="<?= e($statusItem) ?>" <?= ($viewDisplayStatus===$statusItem || ($viewDisplayStatus==='Registered' && $statusItem==='Pending'))?'selected':'' ?> <?= complaint_status_from_choice($statusItem,(string)$complaint['status'])===null?'disabled':'' ?>><?php echo e($statusItem); ?></option><?php endforeach; ?></select></div>
                 <div class="col-md-3"><label class="form-label">Remarks</label><input class="form-control" name="remarks"></div>
                 <?php include __DIR__ . '/../includes/complaint-evidence-form.php'; ?>
                 <div class="col-12 d-flex justify-content-end"><button class="btn btn-primary w-100" type="submit">Save Update</button></div>
