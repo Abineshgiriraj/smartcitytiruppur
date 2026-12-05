@@ -31,10 +31,44 @@ $detailCitizenContactPublic = (bool)($detailCitizenContactPublic??false);
 $detailPhone = $detailDash($complaint['mobile_no']??null);
 $detailEmail = $detailDash($complaint['email']??null);
 $detailAddress = $detailDash($complaint['communication_address']??null);
+$detailCanSeePrivateContact = $detailIsStaff || !empty($detailCanManageContact);
+if (!$detailCanSeePrivateContact && !$detailCitizenContactPublic) {
+    $detailPhone = $detailPhone==='—'?'—':mask_mobile($detailPhone);
+    $detailEmail = $detailEmail==='—'?'—':'Not shared publicly';
+}
+if (!$detailCanSeePrivateContact) $detailAddress=$detailAddress==='—'?'—':'Not shared publicly';
 $detailJourney = $detailJourney ?? complaint_journey(db(),$complaint,$detailIsStaff);
 $detailPublicHistory = $detailPublicHistory ?? [];
 $detailLatest = $detailPublicHistory ? end($detailPublicHistory) : null;
 $detailLatestRemark = citizen_latest_remark($detailPublicHistory);
+require_once __DIR__.'/complaint-detail-milestones.php';
+$rollout=complaint_view_rollout(db());
+$detailTracked=$rollout!==null && (int)$complaint['id']>(int)$rollout['baseline_complaint_id']
+    && (string)($complaint['created_at']??'')>=(string)$rollout['enabled_at'];
+$detailFirstViewedAt=null;
+if ($detailTracked) {
+    $viewQuery=db()->prepare('SELECT first_viewed_at FROM complaint_first_views WHERE complaint_id=?');
+    $viewQuery->execute([(int)$complaint['id']]);
+    $detailFirstViewedAt=$viewQuery->fetchColumn()?:null;
+}
+$detailMilestones=complaint_detail_milestones(
+    $detailPublicHistory,$detailStatus,$complaint['created_at']??null,$detailTracked,
+    $detailFirstViewedAt,$complaint['closed_at']??$complaint['resolved_at']??null
+);
+$detailMilestoneMessages=[
+    'Registered'=>'Complaint received.',
+    'Pending'=>'Complaint awaiting completion.',
+    'Closed'=>'Complaint completed.',
+    'Rejected'=>'Complaint rejected.',
+    'Reopened'=>'Complaint reopened for further action.',
+];
+$detailRemarkEntries=[];
+foreach (array_reverse($detailPublicHistory) as $event) {
+    $hasRemark=!empty($event['is_actual_remark']) && trim((string)($event['remarks']??''))!==''
+        && ($detailIsStaff || ($detailLatestRemark && (int)$event['id']===(int)$detailLatestRemark['id']));
+    $hasEvidence=!empty($detailEvidenceByHistory[(int)($event['id']??0)]);
+    if ($hasRemark || $hasEvidence) $detailRemarkEntries[]=['event'=>$event,'show_remark'=>$hasRemark];
+}
 $detailLocation = complaint_journey_location($complaint);
 $detailOfficerPhone = $detailJourney['contacts']['phone'];
 $detailOfficerEmail = $detailJourney['contacts']['email'];
@@ -111,65 +145,56 @@ $detailFileSize = static function ($bytes): string {
           <div><dt>Full name</dt><dd><?php echo e($detailDash($complaint['citizen_name']??null)); ?></dd></div>
           <div><dt>Mobile number</dt><dd><?php echo e($detailPhone); ?></dd></div>
           <div><dt>Email address</dt><dd><?php echo e($detailEmail); ?></dd></div>
+          <div><dt>Submission source</dt><dd><?php echo e($detailDash($complaint['source']??null)); ?></dd></div>
           <div class="scd-detail-wide"><dt>Communication address</dt><dd><?php echo nl2br(e($detailAddress)); ?></dd></div>
         </dl>
       </section>
 
-      <?php if ($detailIsStaff): ?>
+      <style>
+        .scd .scd-remark-officer{font-size:1.12rem;font-weight:750;line-height:1.35;color:#153a58;display:block;overflow-wrap:anywhere}
+        .scd .scd-remark-meta{font-size:.82rem;color:#60788d;display:flex;flex-wrap:wrap;gap:6px 12px;margin-top:4px}
+        .scd .scd-remark-entry+.scd-remark-entry{border-top:1px solid #e2ebf2;padding-top:16px;margin-top:16px}
+        .scd .scd-remark-entry .scd-event-remarks{margin:10px 0 0;overflow-wrap:anywhere}
+        .scd .scd-status-milestone .scd-event-top strong{font-size:1rem}
+        .scd .scd-status-milestone .scd-event-remarks{margin-top:7px}
+      </style>
       <section class="scd-panel scd-timeline-panel" aria-labelledby="scd-timeline-title">
-        <div class="scd-section-title"><span class="scd-section-icon"><i class="bi bi-clock-history"></i></span><div><small><?= 'COMPLAINT UPDATES' ?></small><h2 id="scd-timeline-title">Complaint Activity</h2></div>
-          <span class="scd-count"><?= count($detailPublicHistory) ?> updates</span>
-        </div>
-        <?php if (!$detailPublicHistory): ?>
-          <div class="scd-empty"><i class="bi bi-clock"></i><strong><?= $detailIsStaff ? 'No recorded activity' : 'No recorded complaint updates yet' ?></strong><span><?= $detailIsStaff ? 'Status updates will appear here as they are recorded.' : 'Official action taken and officer remarks will appear here.' ?></span></div>
-        <?php else: ?>
-          <ol class="scd-timeline">
-            <?php foreach (array_reverse($detailPublicHistory) as $item): ?>
-              <?php
-                $actorLabel=trim((string)($item['officer_name']??''));
-                if ($actorLabel!=='' && !empty($item['designation'])) $actorLabel.=' ('.$item['designation'].')';
-              ?>
-              <li class="scd-event">
-                <span class="scd-event-dot" aria-hidden="true"></span>
-                <div class="scd-event-top"><strong><?php echo e($detailDash(match($item['new_status']??''){ 'Assigned','Acknowledged','In Progress'=>'Pending','Resolved'=>'Closed',default=>$item['new_status']??null })); ?></strong><time datetime="<?php echo e($item['changed_at']??''); ?>"><?php echo e($detailDate($item['changed_at']??null)); ?></time></div>
-                <?php if ($actorLabel!==''): ?><span class="scd-event-actor"><i class="bi bi-person-circle" aria-hidden="true"></i><?= e($actorLabel) ?> · Responsible officer</span><?php endif; ?>
-                <?php if (trim((string)($item['remarks']??''))!==''): ?><p class="scd-event-remarks"><?= nl2br(e($item['remarks'])) ?></p><?php endif; ?>
-                <?php include __DIR__.'/complaint-evidence-display.php'; ?>
-              </li>
-            <?php endforeach; ?>
-          </ol>
-        <?php endif; ?>
+        <div class="scd-section-title"><span class="scd-section-icon"><i class="bi bi-clock-history"></i></span><div><h2 id="scd-timeline-title">Complaint Status</h2></div></div>
+        <ol class="scd-timeline">
+          <?php foreach ($detailMilestones as $milestone): ?>
+            <li class="scd-event scd-status-milestone">
+              <span class="scd-event-dot" aria-hidden="true"></span>
+              <div class="scd-event-top"><strong><?= e($milestone['status']) ?></strong>
+                <?php if ($milestone['at']): ?><time datetime="<?= e($milestone['at']) ?>"><?= e($detailDate($milestone['at'])) ?></time><?php endif; ?>
+              </div>
+              <p class="scd-event-remarks"><?= e($detailMilestoneMessages[$milestone['status']]??'Complaint status updated.') ?></p>
+            </li>
+          <?php endforeach; ?>
+        </ol>
       </section>
 
-      <?php else: ?>
-      <section class="scd-panel" aria-labelledby="scd-public-progress-title">
-        <div class="scd-section-title"><span class="scd-section-icon"><i class="bi bi-clock-history"></i></span><div><h2 id="scd-public-progress-title">Complaint Progress</h2></div></div>
-        <?php
-          $publicStatusMessage = match ($detailStatus) {
-              'Registered' => 'Your complaint has been received.',
-              'Assigned' => 'Your complaint has been assigned to the responsible officer.',
-              'Acknowledged', 'In Progress', 'Pending' => 'Your complaint is awaiting completion.',
-              'Resolved' => 'Your complaint has been marked as resolved.',
-              'Closed' => 'Your complaint has been closed.',
-              'Rejected' => 'Your complaint has been rejected.',
-              'Reopened' => 'Your complaint has been reopened for further action.',
-              default => 'Please refer to the current complaint status.',
-          };
-        ?>
-        <div class="scd-event-top"><strong><?= e($detailStatus) ?></strong></div>
-        <p class="scd-event-remarks"><?= e($publicStatusMessage) ?></p>
-        <?php if ($detailLatestRemark): ?>
-          <div class="scd-subsection">
-            <h3>Officer Update</h3>
-            <p class="scd-event-remarks"><?= nl2br(e($detailLatestRemark['remarks'])) ?></p>
-            <p class="small text-muted mb-0"><?= e($detailDate($detailLatestRemark['changed_at']??null)) ?></p>
-          </div>
+      <section class="scd-panel" aria-labelledby="scd-officer-remarks-title">
+        <div class="scd-section-title"><span class="scd-section-icon"><i class="bi bi-chat-left-text"></i></span><div><h2 id="scd-officer-remarks-title"><?= $detailIsStaff?'Officer Remarks':'Latest Update' ?></h2></div></div>
+        <?php if (!$detailRemarkEntries): ?>
+          <div class="scd-compact-empty">No officer update yet.</div>
+        <?php else: ?>
+          <?php foreach ($detailRemarkEntries as $entry): $item=$entry['event']; ?>
+            <div class="scd-remark-entry">
+              <?php if ($entry['show_remark']): ?>
+                <strong class="scd-remark-officer"><?= e(trim((string)($item['officer_name']??''))!==''?$item['officer_name']:'Municipal staff update') ?></strong>
+                <div class="scd-remark-meta">
+                  <?php if (!empty($item['designation'])): ?><span><?= e($item['designation']) ?></span><?php endif; ?>
+                  <?php if (!empty($item['changed_at'])): ?><time><?= e($detailDate($item['changed_at'])) ?></time><?php endif; ?>
+                </div>
+                <p class="scd-event-remarks"><?= nl2br(e($item['remarks'])) ?></p>
+              <?php elseif (!empty($item['changed_at'])): ?>
+                <div class="scd-remark-meta"><time><?= e($detailDate($item['changed_at'])) ?></time></div>
+              <?php endif; ?>
+              <?php include __DIR__.'/complaint-evidence-display.php'; ?>
+            </div>
+          <?php endforeach; ?>
         <?php endif; ?>
-        <?php foreach (array_reverse($detailPublicHistory) as $item): ?>
-          <?php include __DIR__.'/complaint-evidence-display.php'; ?>
-        <?php endforeach; ?>
       </section>
-      <?php endif; ?>
 
       <?php
       $closureAttachments = $closureAttachments ?? [];
@@ -384,16 +409,6 @@ $detailFileSize = static function ($bytes): string {
           <?php if (!empty($complaint['closed_at'])): ?><div><dt>Closed on</dt><dd><?= e($detailDate($complaint['closed_at'])) ?></dd></div><?php endif; ?>
         </dl>
       </section>
-      <?php if ($detailIsStaff && $detailLatestRemark): ?>
-      <section class="scd-panel" aria-labelledby="scd-latest-remark-title">
-        <div class="scd-section-title"><span class="scd-section-icon"><i class="bi bi-chat-left-text"></i></span><div><h2 id="scd-latest-remark-title">Latest Remark</h2></div></div>
-        <?php if ($detailLatestRemark): ?>
-          <p class="scd-event-remarks"><?= nl2br(e($detailLatestRemark['remarks'])) ?></p>
-          <?php if (!empty($detailLatestRemark['officer_name'])): ?><strong><?= e($detailLatestRemark['officer_name']) ?></strong><p class="small text-muted mb-1"><?= e($detailLatestRemark['designation']??'') ?></p><?php endif; ?>
-          <p class="small text-muted mb-0"><?= e($detailDate($detailLatestRemark['changed_at'])) ?></p>
-        <?php else: ?><p class="small text-muted mb-0">No published officer remark yet.</p><?php endif; ?>
-      </section>
-      <?php endif; ?>
       <?php if ($closureAttachments): ?>
       <section class="scd-panel scd-closure-gallery" aria-labelledby="scd-closure-evidence-title">
         <div class="scd-section-title"><span class="scd-section-icon"><i class="bi bi-check2-circle"></i></span><div><h2 id="scd-closure-evidence-title">Closed Attachments</h2></div>
