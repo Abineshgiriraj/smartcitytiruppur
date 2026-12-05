@@ -48,6 +48,44 @@ if ($action === 'get_wards') {
     }
 }
 
+// Search the existing municipal locality master; no writes or schema changes.
+if ($action === 'search_localities') {
+    $query = $_POST['query'] ?? '';
+    if (!is_string($query) || strlen($query) > 240) {
+        http_response_code(400);
+        echo json_encode(['ok' => false, 'message' => 'Invalid locality search.']);
+        exit;
+    }
+    $query = trim($query);
+    if ($query === '') {
+        echo json_encode(['ok' => true, 'localities' => []]);
+        exit;
+    }
+    try {
+        $pattern = '%' . strtr($query, ['!' => '!!', '%' => '!%', '_' => '!_']) . '%';
+        $stmt = db()->prepare(
+            "SELECT DISTINCT TRIM(l.Locality) AS locality_name,
+                    w.id AS ward_id, w.ward_no, z.id AS zone_id, z.zone_no
+             FROM raw_localitymaster l
+             JOIN wards w ON w.id = l.WardsMasterID AND w.is_active = 1
+             JOIN zones z ON z.id = w.zone_id AND z.is_active = 1
+             WHERE l.Locality IS NOT NULL AND TRIM(l.Locality) <> ''
+               AND (TRIM(l.Locality) LIKE ? ESCAPE '!'
+                    OR CAST(w.ward_no AS CHAR) LIKE ? ESCAPE '!')
+             ORDER BY locality_name, w.ward_no
+             LIMIT 40"
+        );
+        $stmt->execute([$pattern, $pattern]);
+        echo json_encode(['ok' => true, 'localities' => $stmt->fetchAll(PDO::FETCH_ASSOC)],
+            JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+    } catch (Throwable $e) {
+        log_message('Locality autocomplete lookup failed: ' . $e->getMessage());
+        http_response_code(503);
+        echo json_encode(['ok' => false, 'message' => 'Locality suggestions unavailable.']);
+    }
+    exit;
+}
+
 // 2. Direct GPS to Ward & Zone resolution
 $lat = filter_var($_POST['latitude'] ?? null, FILTER_VALIDATE_FLOAT);
 $lng = filter_var($_POST['longitude'] ?? null, FILTER_VALIDATE_FLOAT);
