@@ -80,16 +80,18 @@ if ($_SERVER['REQUEST_METHOD']==='POST' && ($_POST['action']??'')==='record_firs
     exit;
 }
 $viewDisplayStatus=complaint_display_status(db(),$complaint);
-$canUpdate = ($isOfficerPortal && !$previousOfficerAccess)
+$canUpdate = ($isOfficerPortal && !$previousOfficerAccess
+    && $officerPortalId > 0 && $officerPortalId === (int)$complaint['assigned_officer_id'])
     || (!$isOfficerPortal && can_access_permission($user, 'complaints.update'));
 
 $canReviewRemarks = !$isOfficerPortal && $canUpdate && in_array($user['role'], ['Super Admin','Admin'], true);
 
 // Officers may close/reject active cases and reopen completed/rejected ones.
-// Registered remains an intake state. Officer-initiated reopens do not
-// consume citizens' separately limited reopen_count.
+// Assigned complaints stored as Registered can be closed by their current officer.
+// Officer-initiated reopens do not consume citizens' separately limited reopen_count.
 $officerStatuses = complaint_update_status_options();
 $officerStatusTransitions = [
+    'Registered' => ['Registered', 'Closed'],
     'Assigned' => ['Assigned', 'Acknowledged', 'In Progress', 'Resolved', 'Closed', 'Rejected'],
     'Acknowledged' => ['Acknowledged', 'In Progress', 'Resolved', 'Closed', 'Rejected'],
     'In Progress' => ['In Progress', 'Resolved', 'Closed', 'Rejected'],
@@ -426,6 +428,11 @@ $detailAudience='staff';
 $detailFirstViewNeeded=$viewDisplayStatus==='Registered' && complaint_view_rollout(db())!==null;
 $detailJourney=complaint_journey(db(),$complaint,true);
 $detailPublicHistory=get_complaint_public_timeline(db(),(int)$complaint['id']);
+// Compute the first-view flag above using the unmodified public status.
+if ($isOfficerPortal) {
+    $viewDisplayStatus=complaint_officer_display_status(db(),$complaint);
+    $complaint['display_status']=$viewDisplayStatus;
+}
 include __DIR__ . '/../includes/complaint-detail-layout.php';
 ?>
 <?php if ($detailFirstViewNeeded): ?>
@@ -472,7 +479,7 @@ include __DIR__ . '/../includes/complaint-detail-layout.php';
                     ><?php echo e($status); ?></option>
                   <?php endforeach; ?>
                 </select>
-                <div class="form-text">Close or reject active complaints, or reopen completed complaints. Registered changes to Pending when staff first views the details.</div>
+                <div class="form-text">Assigned complaints appear as Pending. You can close your assigned complaints, reject where permitted, or reopen completed complaints.</div>
               </div>
               <div class="col-md-6">
                 <label class="form-label fw-bold" for="officer-remarks">Remarks</label>
