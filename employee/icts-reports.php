@@ -207,7 +207,7 @@ $exportQuery['export'] = 'csv';
 
 if ($export === 'print') {
     require_once __DIR__ . '/../includes/report-print.php';
-    $numeric = array_values(array_diff(array_keys($columns), ['label']));
+    $numeric = array_values(array_intersect(array_keys($columns), ['received','resolved','pending','overdue','escalated','reopened','responses','escalations','stage1','stage2','stage3','stage4','stage5','stage6']));
     $totals = [];
     foreach ($numeric as $field) $totals[$field] = array_sum(array_column($rows, $field));
     render_print_report($reportOptions[$type], $columns, $rows, [
