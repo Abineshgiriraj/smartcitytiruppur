@@ -120,7 +120,7 @@ include __DIR__ . '/includes/header.php';
         <div class="modal-content border-0 shadow">
             <div class="modal-header border-bottom py-3">
                 <h5 class="modal-title fw-bold" id="feedbackVoiceTitle"><i class="bi bi-mic-fill me-2" aria-hidden="true"></i><?= e(t('Voice Input')) ?></h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="<?= e(t('Close')) ?>"></button>
             </div>
             <div class="modal-body p-4">
                 <label class="form-label fw-semibold" for="feedbackVoiceLang"><?= e(t('Select Language:')) ?></label>
