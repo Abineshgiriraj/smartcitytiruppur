@@ -328,8 +328,8 @@ include __DIR__ . '/includes/header.php';
 
 <section class="page-banner bg-primary text-white py-4" style="background: linear-gradient(135deg, #0d3c61 0%, #15578a 100%);">
     <div class="container-xxl">
-        <h1 class="h2 fw-bold mb-1"><i class="bi bi-pencil-square me-2"></i>New Complaint Registration</h1>
-        <p class="mb-0 text-white-50">Register your grievance with automatic GPS Ward/Zone capture, voice-enabled description, and automated officer allocation.</p>
+        <h1 class="h2 fw-bold mb-1"><i class="bi bi-pencil-square me-2"></i><?= e(t('New Complaint Registration')) ?></h1>
+        <p class="mb-0 text-white-50"><?= e(t('Register your grievance with automatic GPS Ward/Zone capture, voice-enabled description, and automated officer allocation.')) ?></p>
     </div>
 </section>
 
@@ -339,12 +339,12 @@ include __DIR__ . '/includes/header.php';
             <div class="d-flex align-items-center gap-3 mb-3">
                 <div class="bg-success text-white p-3 rounded-circle"><i class="bi bi-check-lg fs-2"></i></div>
                 <div>
-                    <h2 class="h4 fw-bold mb-1 text-success">Complaint Registered Successfully</h2>
-                    <p class="mb-0 text-muted">Your grievance has been recorded in the Smart City Tiruppur Grievance Management System.</p>
+                    <h2 class="h4 fw-bold mb-1 text-success"><?= e(t('Complaint Registered Successfully')) ?></h2>
+                    <p class="mb-0 text-muted"><?= e(t('Your grievance has been recorded in the Smart City Tiruppur Grievance Management System.')) ?></p>
                 </div>
             </div>
             <div class="p-3 bg-white border rounded text-dark mb-3">
-                <div class="small text-muted fw-bold">COMPLAINT REFERENCE NUMBER</div>
+                <div class="small text-muted fw-bold"><?= e(t('COMPLAINT REFERENCE NUMBER')) ?></div>
                 <div class="display-6 fw-bold text-primary"><?php echo e($successReference); ?></div>
             </div>
 
@@ -361,30 +361,30 @@ include __DIR__ . '/includes/header.php';
                         <?php endif; ?>
                     </div>
                     <?php if (!empty($assignedOfficer['mobile_no'])): ?>
-                        <div class="small text-muted mt-1"><i class="bi bi-telephone me-1"></i>Official Contact: <strong><?php echo e($assignedOfficer['mobile_no']); ?></strong></div>
+                        <div class="small text-muted mt-1"><i class="bi bi-telephone me-1"></i><?= e(t('Official Contact:')) ?> <strong><?php echo e($assignedOfficer['mobile_no']); ?></strong></div>
                     <?php endif; ?>
                 </div>
             <?php else: ?>
                 <div class="alert alert-info py-2 px-3 small">
-                    <i class="bi bi-info-circle me-1"></i>Your complaint has been registered and is awaiting officer assignment.
+                    <i class="bi bi-info-circle me-1"></i><?= e(t('Your complaint has been registered and is awaiting officer assignment.')) ?>
                 </div>
             <?php endif; ?>
 
             <a class="btn btn-success fw-bold px-4" href="<?php echo e(url('complaint-status.php?reference_no=' . urlencode($successReference))); ?>">
-                <i class="bi bi-search me-1"></i> Track Complaint Status
+                <i class="bi bi-search me-1"></i> <?= e(t('Track Complaint Status')) ?>
             </a>
             <a class="btn btn-outline-secondary px-4 ms-2" href="<?php echo e(url('new-complaint.php')); ?>">
-                <i class="bi bi-plus-circle me-1"></i> Register Another Complaint
+                <i class="bi bi-plus-circle me-1"></i> <?= e(t('Register Another Complaint')) ?>
             </a>
         </div>
     <?php endif; ?>
 
     <?php if ($errors): ?>
         <div class="alert alert-danger border-0 shadow-sm p-3 mb-4">
-            <div class="fw-bold mb-2"><i class="bi bi-exclamation-triangle-fill me-1"></i>Please correct the following:</div>
+            <div class="fw-bold mb-2"><i class="bi bi-exclamation-triangle-fill me-1"></i><?= e(t('Please correct the following:')) ?></div>
             <ul class="mb-0 ps-3">
                 <?php foreach ($errors as $error): ?>
-                    <li><?php echo e($error); ?></li>
+                    <li><?php echo e(t($error)); ?></li>
                 <?php endforeach; ?>
             </ul>
         </div>
@@ -400,38 +400,38 @@ include __DIR__ . '/includes/header.php';
         <!-- 1. Personal Information Panel -->
         <section class="card border-0 shadow-sm mb-4">
             <div class="card-header bg-white py-3 border-bottom">
-                <h2 class="h5 fw-bold mb-0 text-primary"><i class="bi bi-person-fill me-2"></i>1. Personal Information</h2>
+                <h2 class="h5 fw-bold mb-0 text-primary"><i class="bi bi-person-fill me-2"></i><?= e(t('1. Personal Information')) ?></h2>
             </div>
             <div class="card-body p-4">
                 <div class="row g-3">
                     <div class="col-md-4">
-                        <label class="form-label fw-semibold required">Citizen Full Name</label>
+                        <label class="form-label fw-semibold required"><?= e(t('Citizen Full Name')) ?></label>
                         <input class="form-control" name="name" value="<?php echo e($old['name'] ?? ''); ?>" placeholder="Enter your full name" required>
                     </div>
                     <div class="col-md-4">
-                        <label class="form-label fw-semibold required">Mobile Number</label>
+                        <label class="form-label fw-semibold required"><?= e(t('Mobile Number')) ?></label>
                         <div class="input-group">
                             <span class="input-group-text bg-light"><i class="bi bi-phone"></i></span>
                             <input class="form-control" id="mobile_no" name="mobile_no" maxlength="10" inputmode="numeric"
                                    placeholder="10-digit mobile number" value="<?php echo e($old['mobile_no'] ?? ''); ?>" required>
                             <button class="btn btn-outline-primary" type="button" data-send-otp data-mobile-target="#mobile_no" data-purpose="complaint">
-                                Send OTP
+                                <?= e(t('Send OTP')) ?>
                             </button>
                         </div>
-                        <div data-otp-state class="small text-muted mt-1">OTP verification ensures official status alerts.</div>
+                        <div data-otp-state class="small text-muted mt-1"><?= e(t('OTP verification ensures official status alerts.')) ?></div>
                     </div>
                     <div class="col-md-4">
-                        <label class="form-label fw-semibold">Enter OTP</label>
+                        <label class="form-label fw-semibold"><?= e(t('Enter OTP')) ?></label>
                         <div class="input-group">
                             <input class="form-control" id="complaint_otp" maxlength="6" inputmode="numeric" placeholder="6-digit OTP">
                             <button class="btn btn-outline-success" type="button" data-verify-otp data-mobile-target="#mobile_no" data-otp-target="#complaint_otp" data-purpose="complaint">
-                                Verify OTP
+                                <?= e(t('Verify OTP')) ?>
                             </button>
                         </div>
                         <input type="hidden" id="otp_verified" value="0">
                     </div>
                     <div class="col-md-6">
-                        <label class="form-label fw-semibold">Email Address <span class="text-muted fw-normal">(Optional)</span></label>
+                        <label class="form-label fw-semibold"><?= e(t('Email Address')) ?> <span class="text-muted fw-normal"><?= e(t('(Optional)')) ?></span></label>
                         <div class="input-group">
                             <span class="input-group-text bg-light"><i class="bi bi-envelope"></i></span>
                             <input class="form-control" type="email" name="email" value="<?php echo e($old['email'] ?? ''); ?>" placeholder="name@example.com">
@@ -444,9 +444,9 @@ include __DIR__ . '/includes/header.php';
         <!-- 2. Location & GPS Ward Verification Panel -->
         <section class="card border-0 shadow-sm mb-4">
             <div class="card-header bg-white py-3 border-bottom d-flex flex-wrap justify-content-between align-items-center gap-2">
-                <h2 class="h5 fw-bold mb-0 text-primary"><i class="bi bi-geo-alt-fill me-2"></i>2. Location &amp; Ward Verification</h2>
+                <h2 class="h5 fw-bold mb-0 text-primary"><i class="bi bi-geo-alt-fill me-2"></i><?= e(t('2. Location & Ward Verification')) ?></h2>
                 <button type="button" class="btn btn-sm btn-outline-primary shadow-sm" id="use-complaint-location">
-                    <i class="bi bi-crosshair me-1"></i> Capture Location
+                    <i class="bi bi-crosshair me-1"></i> <?= e(t('Capture Location')) ?>
                 </button>
             </div>
             <div class="card-body p-4">
@@ -456,21 +456,21 @@ include __DIR__ . '/includes/header.php';
                 <div class="row g-3">
                     <!-- Location / Area Name (Simple Text - No Table Dropdown) -->
                     <div class="col-lg-6">
-                        <label class="form-label fw-semibold required">Location / Area / Landmark</label>
+                        <label class="form-label fw-semibold required"><?= e(t('Location / Area / Landmark')) ?></label>
                         <div class="input-group">
                             <span class="input-group-text bg-light"><i class="bi bi-pin-map"></i></span>
                             <input class="form-control form-control-lg" id="location_name" name="location_name"
                                    placeholder="Enter area, colony, street or landmark..."
                                    value="<?php echo e($old['location_name'] ?? ($old['street_name'] ?? '')); ?>" required>
                         </div>
-                        <div class="form-text small">Enter your locality or nearest landmark.</div>
+                        <div class="form-text small"><?= e(t('Enter your locality or nearest landmark.')) ?></div>
                     </div>
 
                     <!-- Ward (Direct Selector: auto-filled on GPS, manually editable anytime) -->
                     <div class="col-md-3">
-                        <label class="form-label fw-semibold required" for="ward_id">Ward</label>
+                        <label class="form-label fw-semibold required" for="ward_id"><?= e(t('Ward')) ?></label>
                         <select class="form-select form-select-lg" id="ward_id" name="ward_id" required>
-                            <option value="">Select Ward</option>
+                            <option value=""><?= e(t('Select Ward')) ?></option>
                             <?php
                                 $zonesGroup = [];
                                 foreach ($wardsList as $w) {
@@ -495,9 +495,9 @@ include __DIR__ . '/includes/header.php';
 
                     <!-- Zone (Direct Selector: auto-filled on GPS or ward selection, manually editable anytime) -->
                     <div class="col-md-3">
-                        <label class="form-label fw-semibold required" for="zone_id">Zone</label>
+                        <label class="form-label fw-semibold required" for="zone_id"><?= e(t('Zone')) ?></label>
                         <select class="form-select form-select-lg" id="zone_id" name="zone_id" required>
-                            <option value="">Select Zone</option>
+                            <option value=""><?= e(t('Select Zone')) ?></option>
                             <?php
                                 $uniqueZones = [];
                                 foreach ($wardsList as $w) {
@@ -522,7 +522,7 @@ include __DIR__ . '/includes/header.php';
 
                     <!-- Door No / Building -->
                     <div class="col-md-6">
-                        <label class="form-label fw-semibold">Door No / Flat / Building / Plot No <span class="text-muted fw-normal">(Optional)</span></label>
+                        <label class="form-label fw-semibold"><?= e(t('Door No / Flat / Building / Plot No')) ?> <span class="text-muted fw-normal"><?= e(t('(Optional)')) ?></span></label>
                         <input class="form-control" id="door_no" name="door_no" value="<?php echo e($old['door_no'] ?? ''); ?>" placeholder="e.g. Door No. 14-B, 2nd Floor">
                     </div>
 
@@ -534,14 +534,14 @@ include __DIR__ . '/includes/header.php';
         <!-- 3. Complaint Details Panel -->
         <section class="card border-0 shadow-sm mb-4">
             <div class="card-header bg-white py-3 border-bottom">
-                <h2 class="h5 fw-bold mb-0 text-primary"><i class="bi bi-chat-left-text-fill me-2"></i>3. Complaint Details</h2>
+                <h2 class="h5 fw-bold mb-0 text-primary"><i class="bi bi-chat-left-text-fill me-2"></i><?= e(t('3. Complaint Details')) ?></h2>
             </div>
             <div class="card-body p-4">
                 <div class="row g-3">
                     <div class="col-md-6">
-                        <label class="form-label fw-semibold required">Department</label>
+                        <label class="form-label fw-semibold required"><?= e(t('Department')) ?></label>
                         <select class="form-select form-select-lg" id="department_id" name="department_id" data-category-source required>
-                            <option value="">Select Department</option>
+                            <option value=""><?= e(t('Select Department')) ?></option>
                             <?php foreach ($departments as $department): ?>
                                 <option value="<?php echo (int)$department['id']; ?>" <?php echo ((string)($old['department_id'] ?? '') === (string)$department['id']) ? 'selected' : ''; ?>>
                                     <?php echo e($department['department_name']); ?>
@@ -551,7 +551,7 @@ include __DIR__ . '/includes/header.php';
                     </div>
 
                     <div class="col-md-6">
-                        <label class="form-label fw-semibold required" for="complaint_category_id">Complaint Category</label>
+                        <label class="form-label fw-semibold required" for="complaint_category_id"><?= e(t('Complaint Category')) ?></label>
                         <?php
                             $currentDepartment = (int)($old['department_id'] ?? 0);
                             $currentCategory = (int)($old['complaint_category_id'] ?? 0);
@@ -559,7 +559,7 @@ include __DIR__ . '/includes/header.php';
                         ?>
                         <select class="form-select form-select-lg" id="complaint_category_id" name="complaint_category_id"
                                 data-selected="<?php echo $currentCategory; ?>" required>
-                            <option value="">Select complaint category</option>
+                            <option value=""><?= e(t('Select complaint category')) ?></option>
                             <?php foreach ($initialOptions as $categoryOption): ?>
                                 <option value="<?php echo (int)$categoryOption['id']; ?>" <?php echo ((int)$categoryOption['id'] === $currentCategory) ? 'selected' : ''; ?>>
                                     <?php echo e($categoryOption['category_name'] . ' (' . $categoryOption['sla_days'] . ' days)'); ?>
@@ -568,11 +568,11 @@ include __DIR__ . '/includes/header.php';
                         </select>
                         <div class="form-text small" id="complaint-category-help">
                             <?php if ($categoryLoadFailed): ?>
-                                Category data unavailable; please reload the page.
+                                <?= e(t('Category data unavailable; please reload the page.')) ?>
                             <?php elseif ($currentDepartment > 0): ?>
-                                <?php echo count($initialOptions); ?> categories available.
+                                <?php echo count($initialOptions); ?> <?= e(t('categories available.')) ?>
                             <?php else: ?>
-                                Select a department to display its complaint categories.
+                                <?= e(t('Select a department to display its complaint categories.')) ?>
                             <?php endif; ?>
                         </div>
                     </div>
@@ -580,18 +580,18 @@ include __DIR__ . '/includes/header.php';
                     <!-- Single Complaint Description with Voice Input Button -->
                     <div class="col-12">
                         <div class="d-flex justify-content-between align-items-center mb-2">
-                            <label class="form-label fw-semibold required mb-0">Complaint Description</label>
+                            <label class="form-label fw-semibold required mb-0"><?= e(t('Complaint Description')) ?></label>
                             <button type="button" class="btn btn-outline-primary btn-sm fw-semibold shadow-sm" data-bs-toggle="modal" data-bs-target="#voiceInputModal">
-                                <i class="bi bi-mic-fill me-1 text-danger"></i> Voice Input
+                                <i class="bi bi-mic-fill me-1 text-danger"></i> <?= e(t('Voice Input')) ?>
                             </button>
                         </div>
                         <textarea class="form-control" id="complaint_description" name="description" rows="4"
                                   placeholder="Describe findings, observations, and issues noted during inspection or grievance..." required><?php echo e($old['description'] ?? ($old['description_english'] ?? '')); ?></textarea>
-                        <div class="form-text small">Type your complaint or click <strong>Voice Input</strong> to speak in English or Tamil.</div>
+                        <div class="form-text small"><?= e(t('Type your complaint or click')) ?> <strong><?= e(t('Voice Input')) ?></strong> <?= e(t('to speak in English or Tamil.')) ?></div>
                     </div>
                    <!-- Assessment No -->
                     <div class="col-md-6">
-                        <label class="form-label fw-semibold">Assessment No <span class="text-muted fw-normal">(Optional)</span></label>
+                        <label class="form-label fw-semibold"><?= e(t('Assessment No')) ?> <span class="text-muted fw-normal"><?= e(t('(Optional)')) ?></span></label>
                         <input class="form-control" name="assessment_no" value="<?php echo e($old['assessment_no'] ?? ''); ?>" placeholder="Enter assessment / tax number if available">
                     </div> 
                 </div>
@@ -601,22 +601,22 @@ include __DIR__ . '/includes/header.php';
         <!-- 4. Multiple Attachments & Security Panel -->
         <section class="card border-0 shadow-sm mb-4">
             <div class="card-header bg-white py-3 border-bottom">
-                <h2 class="h5 fw-bold mb-0 text-primary"><i class="bi bi-paperclip me-2"></i>4. Attachments &amp; Verification</h2>
+                <h2 class="h5 fw-bold mb-0 text-primary"><i class="bi bi-paperclip me-2"></i><?= e(t('4. Attachments & Verification')) ?></h2>
             </div>
             <div class="card-body p-4">
                 <div class="row g-4">
                     <!-- Single Multiple-File Dropzone -->
                     <div class="col-lg-7">
-                        <label class="form-label fw-semibold mb-2">Upload Files &amp; Photos</label>
+                        <label class="form-label fw-semibold mb-2"><?= e(t('Upload Files & Photos')) ?></label>
                         <div class="file-dropzone border border-2 border-dashed rounded p-4 text-center bg-light" id="dropzoneContainer" style="cursor: pointer; transition: all 0.2s ease;">
                             <div class="mb-2"><i class="bi bi-cloud-arrow-up-fill text-primary display-5"></i></div>
-                            <h6 class="fw-bold mb-1">Click to browse or drag &amp; drop files here</h6>
+                            <h6 class="fw-bold mb-1"><?= e(t('Click to browse or drag & drop files here')) ?></h6>
                             <p class="text-muted small mb-3">
-                                Supported formats: <strong>PDF, DOC, DOCX, XLS, XLSX, JPG, JPEG, PNG</strong><br>
-                                Maximum <strong>5 files</strong>, up to <strong>5 MB</strong> each.
+                                <?= e(t('Supported formats:')) ?> <strong>PDF, DOC, DOCX, XLS, XLSX, JPG, JPEG, PNG</strong><br>
+                                <?= e(t('Maximum')) ?> <strong><?= e(t('5 files')) ?></strong><?= e(t(', up to')) ?> <strong>5 MB</strong> <?= e(t('each.')) ?>
                             </p>
                             <button type="button" class="btn btn-outline-primary btn-sm px-4 fw-semibold" id="browseFilesBtn">
-                                <i class="bi bi-folder2-open me-1"></i> Browse Files
+                                <i class="bi bi-folder2-open me-1"></i> <?= e(t('Browse Files')) ?>
                             </button>
                             <input type="file" id="complaint_attachments" name="attachments[]" multiple class="d-none"
                                    accept=".pdf,.png,.jpg,.jpeg,.doc,.docx,.xls,.xlsx">
@@ -628,18 +628,18 @@ include __DIR__ . '/includes/header.php';
 
                     <!-- Captcha Section -->
                     <div class="col-lg-5">
-                        <label class="form-label fw-semibold mb-2">Security Verification</label>
+                        <label class="form-label fw-semibold mb-2"><?= e(t('Security Verification')) ?></label>
                         <div class="p-3 bg-light rounded border">
                             <div class="mb-3">
-                                <label class="form-label small text-muted mb-1">Security Code</label>
+                                <label class="form-label small text-muted mb-1"><?= e(t('Security Code')) ?></label>
                                 <div class="p-3 bg-white text-center rounded border font-monospace fs-3 fw-bold tracking-wider text-primary shadow-sm" style="letter-spacing: 6px;">
                                     <?php echo e($_SESSION['complaint_captcha']); ?>
                                 </div>
                             </div>
                             <div>
-                                <label class="form-label fw-semibold required">Enter Above Code</label>
+                                <label class="form-label fw-semibold required"><?= e(t('Enter Above Code')) ?></label>
                                 <input class="form-control form-control-lg" name="captcha_answer" placeholder="Type the characters above" autocomplete="off" required>
-                                <div class="form-text small">Case-insensitive verification.</div>
+                                <div class="form-text small"><?= e(t('Case-insensitive verification.')) ?></div>
                             </div>
                         </div>
                     </div>
@@ -650,10 +650,10 @@ include __DIR__ . '/includes/header.php';
         <!-- Submit Actions -->
         <div class="d-flex flex-wrap gap-3">
             <button class="btn btn-primary btn-lg px-5 fw-bold shadow" type="submit">
-                <i class="bi bi-send-check-fill me-2"></i> Submit Complaint
+                <i class="bi bi-send-check-fill me-2"></i> <?= e(t('Submit Complaint')) ?>
             </button>
             <button class="btn btn-outline-secondary btn-lg px-4" type="reset">
-                <i class="bi bi-arrow-counterclockwise me-1"></i> Clear Form
+                <i class="bi bi-arrow-counterclockwise me-1"></i> <?= e(t('Clear Form')) ?>
             </button>
         </div>
     </form>
@@ -667,14 +667,14 @@ include __DIR__ . '/includes/header.php';
         <div class="modal-content border-0 shadow">
             <div class="modal-header border-bottom py-3">
                 <h5 class="modal-title fw-bold" id="voiceInputModalLabel">
-                    <i class="bi bi-pencil-fill text-dark me-2"></i>Voice Input &amp; Recording
+                    <i class="bi bi-pencil-fill text-dark me-2"></i><?= e(t('Voice Input & Recording')) ?>
                 </h5>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
             <div class="modal-body p-4">
                 <!-- Select Language -->
                 <div class="mb-3">
-                    <label class="form-label fw-semibold small text-muted mb-1">Select Language:</label>
+                    <label class="form-label fw-semibold small text-muted mb-1"><?= e(t('Select Language:')) ?></label>
                     <select class="form-select form-select-lg" id="voiceLangSelect">
                         <option value="en-IN" selected>English (India)</option>
                         <option value="ta-IN">Tamil (தமிழ்)</option>
@@ -683,27 +683,27 @@ include __DIR__ . '/includes/header.php';
 
                 <!-- Status indicator -->
                 <div class="d-flex justify-content-between align-items-center mb-2">
-                    <span class="small fw-semibold text-muted" id="voiceStatusText">Click Re-record or speak into your microphone...</span>
-                    <span class="badge bg-secondary" id="voiceStatusBadge">Idle</span>
+                    <span class="small fw-semibold text-muted" id="voiceStatusText"><?= e(t('Click Re-record or speak into your microphone...')) ?></span>
+                    <span class="badge bg-secondary" id="voiceStatusBadge"><?= e(t('Idle')) ?></span>
                 </div>
 
                 <!-- Transcribed Text Box -->
                 <div class="mb-3">
-                    <label class="form-label fw-semibold small text-muted mb-1">Transcribed Text:</label>
+                    <label class="form-label fw-semibold small text-muted mb-1"><?= e(t('Transcribed Text:')) ?></label>
                     <textarea class="form-control" id="voiceTranscribedText" rows="6"
                               placeholder="Your speech will appear here..."></textarea>
                 </div>
             </div>
             <div class="modal-footer border-top py-2 d-flex justify-content-between">
                 <button type="button" class="btn btn-outline-primary" id="btnVoiceReRecord">
-                    <i class="bi bi-arrow-counterclockwise me-1"></i> Re-record
+                    <i class="bi bi-arrow-counterclockwise me-1"></i> <?= e(t('Re-record')) ?>
                 </button>
                 <div class="d-flex gap-2">
                     <button type="button" class="btn btn-primary fw-semibold" id="btnVoiceUseText">
-                        <i class="bi bi-check-lg me-1"></i> Use Text
+                        <i class="bi bi-check-lg me-1"></i> <?= e(t('Use Text')) ?>
                     </button>
                     <button type="button" class="btn btn-success fw-semibold" id="btnVoiceSaveRecording">
-                        <i class="bi bi-save me-1"></i> Save Recording
+                        <i class="bi bi-save me-1"></i> <?= e(t('Save Recording')) ?>
                     </button>
                 </div>
             </div>
