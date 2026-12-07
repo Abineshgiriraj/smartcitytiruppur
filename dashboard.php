@@ -56,17 +56,17 @@ include __DIR__ . '/includes/header.php';
 ?>
 <section class="original-hero">
     <div class="container-xxl">
-        <h1 class="hero-title">Dashboard</h1>
+        <h1 class="hero-title"><?= e(t('Dashboard')) ?></h1>
         <div class="dashboard-stat-grid">
-            <div class="stat-block"><div><div class="stat-number"><?php echo number_format($summary['resolved']); ?></div><div class="stat-label">Resolved Complaints</div></div><div class="stat-icon"><i class="bi bi-check2-circle"></i></div></div>
-            <div class="stat-block"><div><div class="stat-number"><?php echo number_format($summary['pending']); ?></div><div class="stat-label">Pending Complaints</div></div><div class="stat-icon"><i class="bi bi-hourglass-split"></i></div></div>
-            <div class="stat-block"><div><div class="stat-number"><?php echo number_format($summary['total']); ?></div><div class="stat-label">Total Complaints</div></div><div class="stat-icon"><i class="bi bi-grid-3x3-gap"></i></div></div>
+            <div class="stat-block"><div><div class="stat-number"><?php echo number_format($summary['resolved']); ?></div><div class="stat-label"><?= e(t('Resolved Complaints')) ?></div></div><div class="stat-icon"><i class="bi bi-check2-circle"></i></div></div>
+            <div class="stat-block"><div><div class="stat-number"><?php echo number_format($summary['pending']); ?></div><div class="stat-label"><?= e(t('Pending Complaints')) ?></div></div><div class="stat-icon"><i class="bi bi-hourglass-split"></i></div></div>
+            <div class="stat-block"><div><div class="stat-number"><?php echo number_format($summary['total']); ?></div><div class="stat-label"><?= e(t('Total Complaints')) ?></div></div><div class="stat-icon"><i class="bi bi-grid-3x3-gap"></i></div></div>
         </div>
 
-        <h2 class="frequent-heading">Most Frequent</h2>
+        <h2 class="frequent-heading"><?= e(t('Most Frequent')) ?></h2>
         <div class="frequent-grid">
             <?php if (!$frequent): ?>
-                <div class="frequent-card"><div class="frequent-icon"><i class="bi bi-inbox"></i></div><div><h3>No complaint data available</h3></div></div>
+                <div class="frequent-card"><div class="frequent-icon"><i class="bi bi-inbox"></i></div><div><h3><?= e(t('No complaint data available')) ?></h3></div></div>
             <?php endif; ?>
             <?php foreach (array_slice($frequent, 0, 8) as $index => $row): ?>
                 <article class="frequent-card">
@@ -74,9 +74,9 @@ include __DIR__ . '/includes/header.php';
                     <div>
                         <h3><?php echo e($row['category_name']); ?></h3>
                         <div class="frequent-numbers">
-                            <span>Total<b><?php echo (int)$row['total']; ?></b></span>
-                            <span>Pending<b><?php echo (int)$row['pending']; ?></b></span>
-                            <span>Closed<b><?php echo (int)$row['resolved']; ?></b></span>
+                            <span><?= e(t('Total')) ?><b><?php echo (int)$row['total']; ?></b></span>
+                            <span><?= e(t('Pending')) ?><b><?php echo (int)$row['pending']; ?></b></span>
+                            <span><?= e(t('Closed')) ?><b><?php echo (int)$row['resolved']; ?></b></span>
                         </div>
                     </div>
                 </article>
@@ -85,7 +85,7 @@ include __DIR__ . '/includes/header.php';
 
         <?php if ($monthly): ?>
         <div class="monthly-panel">
-            <h2 class="h5 mb-4">Monthly Complaint Trend</h2>
+            <h2 class="h5 mb-4"><?= e(t('Monthly Complaint Trend')) ?></h2>
             <?php $maximum = max(array_map(fn($row) => (int)$row['total'], $monthly)); ?>
             <?php foreach ($monthly as $row): ?>
                 <?php $percent = $maximum > 0 ? round(((int)$row['total'] / $maximum) * 100) : 0; ?>
