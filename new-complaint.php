@@ -10,6 +10,12 @@ $assignedOfficer = null;
 $assignedToIntake = false;
 $old = $_POST;
 
+// Only authenticated staff with the existing complaint registration permission
+// may skip the public anti-spam challenge. Never trust a submitted role/flag.
+$registrationUser = current_user();
+$requiresComplaintCaptcha = !($registrationUser !== null
+    && can_access_permission($registrationUser, 'complaints.update'));
+
 try {
     $departments = db()->query(
         'SELECT id, department_name FROM departments WHERE is_active = 1 ORDER BY department_name'
@@ -72,7 +78,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $departmentId = (int)($_POST['department_id'] ?? 0);
     $categoryId = (int)($_POST['complaint_category_id'] ?? 0);
     $description = trim($_POST['description'] ?? ($_POST['description_english'] ?? ''));
-    $captchaAnswer = trim($_POST['captcha_answer'] ?? '');
+    $captchaAnswer = is_string($_POST['captcha_answer'] ?? null)
+        ? trim($_POST['captcha_answer']) : '';
 
     // 1. Personal validations
     if ($name === '') $errors[] = 'Name is required.';
@@ -105,7 +112,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if ($departmentId <= 0 || $categoryId <= 0) $errors[] = 'Select a department and complaint category.';
     if ($description === '') $errors[] = 'Complaint description is required.';
-    if (($_SESSION['complaint_captcha'] ?? '') !== strtolower($captchaAnswer)) $errors[] = 'Captcha answer is incorrect.';
+    if ($requiresComplaintCaptcha) {
+        $expectedCaptcha = $_SESSION['complaint_captcha'] ?? '';
+        if (!is_string($expectedCaptcha) || $expectedCaptcha === ''
+            || $captchaAnswer === '' || !hash_equals($expectedCaptcha, strtolower($captchaAnswer))) {
+            $errors[] = 'Captcha answer is incorrect.';
+        }
+    }
 
     // 3. Multi-file upload processing
     $files = $_FILES['attachments'] ?? null;
@@ -305,7 +318,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $pdo->commit();
 
             unset($_SESSION['otp_verified_mobile']['complaint']);
-            $_SESSION['complaint_captcha'] = strtolower(bin2hex(random_bytes(2)));
+            if ($requiresComplaintCaptcha) {
+                $_SESSION['complaint_captcha'] = strtolower(bin2hex(random_bytes(2)));
+            }
             $successReference = $reference;
             $old = [];
             audit_log(null, 'public_complaint_created', 'complaint', $complaintId, ['reference_no' => $reference]);
@@ -319,7 +334,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-if (empty($_SESSION['complaint_captcha'])) {
+if ($requiresComplaintCaptcha && empty($_SESSION['complaint_captcha'])) {
     $_SESSION['complaint_captcha'] = strtolower(bin2hex(random_bytes(2)));
 }
 
@@ -601,12 +616,12 @@ include __DIR__ . '/includes/header.php';
         <!-- 4. Multiple Attachments & Security Panel -->
         <section class="card border-0 shadow-sm mb-4">
             <div class="card-header bg-white py-3 border-bottom">
-                <h2 class="h5 fw-bold mb-0 text-primary"><i class="bi bi-paperclip me-2"></i><?= e(t('4. Attachments & Verification')) ?></h2>
+                <h2 class="h5 fw-bold mb-0 text-primary"><i class="bi bi-paperclip me-2"></i><?= e($requiresComplaintCaptcha ? t('4. Attachments & Verification') : '4. ' . t('Upload Files & Photos')) ?></h2>
             </div>
             <div class="card-body p-4">
                 <div class="row g-4">
                     <!-- Single Multiple-File Dropzone -->
-                    <div class="col-lg-7">
+                    <div class="<?= $requiresComplaintCaptcha ? 'col-lg-7' : 'col-12' ?>">
                         <label class="form-label fw-semibold mb-2"><?= e(t('Upload Files & Photos')) ?></label>
                         <div class="file-dropzone border border-2 border-dashed rounded p-4 text-center bg-light" id="dropzoneContainer" style="cursor: pointer; transition: all 0.2s ease;">
                             <div class="mb-2"><i class="bi bi-cloud-arrow-up-fill text-primary display-5"></i></div>
@@ -626,6 +641,7 @@ include __DIR__ . '/includes/header.php';
                         <div id="fileListPreview" class="mt-3"></div>
                     </div>
 
+                    <?php if ($requiresComplaintCaptcha): ?>
                     <!-- Captcha Section -->
                     <div class="col-lg-5">
                         <label class="form-label fw-semibold mb-2"><?= e(t('Security Verification')) ?></label>
@@ -643,6 +659,7 @@ include __DIR__ . '/includes/header.php';
                             </div>
                         </div>
                     </div>
+                    <?php endif; ?>
                 </div>
             </div>
         </section>
