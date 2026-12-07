@@ -125,6 +125,12 @@ $wards = db()->query('SELECT id, ward_no FROM wards WHERE is_active = 1 ORDER BY
 
 if ($export === 'print') {
     require_once __DIR__ . '/../includes/report-print.php';
+    foreach ($rows as &$printRow) {
+        foreach (['created_at','due_at'] as $dateField) {
+            $printRow[$dateField] = !empty($printRow[$dateField]) ? date('d-m-Y', strtotime($printRow[$dateField])) : '—';
+        }
+    }
+    unset($printRow);
     render_print_report('Detailed Complaint Report', [
         'reference_no'=>'Reference','created_at'=>'Date','citizen_name'=>'Citizen','mobile_no'=>'Mobile',
         'department_name'=>'Department','category_name'=>'Category','zone_no'=>'Zone','ward_no'=>'Ward',
@@ -147,7 +153,7 @@ include __DIR__ . '/../includes/employee-header.php';
         $query['export'] = 'excel';
         ?>
         <a class="btn btn-success" href="?<?php echo e(http_build_query($query)); ?>">Excel</a>
-        <button class="btn btn-danger" onclick="var u=new URL(location.href);u.searchParams.set('export','print');window.open(u.toString(),'_blank','noopener');">Print / PDF</button>
+        <a class="btn btn-danger" href="?<?php echo e(http_build_query(array_merge($_GET, ['from_date'=>$fromDate,'to_date'=>$toDate,'status'=>$status,'department_id'=>$departmentId,'zone_id'=>$zoneId,'ward_id'=>$wardId,'export'=>'print']))); ?>">Print / PDF</a>
     </div>
 </div>
 
