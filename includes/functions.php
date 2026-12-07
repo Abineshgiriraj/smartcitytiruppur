@@ -263,6 +263,17 @@ function public_language_catalog(): array
         $raw = is_readable($path) ? file_get_contents($path) : false;
         $decoded = is_string($raw) ? json_decode($raw, true) : null;
         $catalog = is_array($decoded) ? $decoded : [];
+        $overlayPath = __DIR__ . '/../languages/public-ui-overlay.json';
+        if (is_readable($overlayPath)) {
+            $overlay = json_decode(file_get_contents($overlayPath), true);
+            if (is_array($overlay)) {
+                foreach (['en','ta','hi','ml'] as $code) {
+                    if (isset($overlay[$code]) && is_array($overlay[$code])) {
+                        $catalog[$code] = array_replace($catalog[$code] ?? [], $overlay[$code]);
+                    }
+                }
+            }
+        }
     }
     return $catalog;
 }
