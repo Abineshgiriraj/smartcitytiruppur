@@ -63,7 +63,7 @@ include __DIR__ . '/includes/header.php';
                     <option value=""><?= e(t('All Departments')) ?></option>
                     <?php foreach ($departments as $department): ?>
                         <option value="<?php echo (int)$department['id']; ?>" <?php echo $departmentId === (int)$department['id'] ? 'selected' : ''; ?>>
-                            <?php echo e($department['department_name']); ?>
+                            <?php echo e(t($department['department_name'])); ?>
                         </option>
                     <?php endforeach; ?>
                 </select>
@@ -91,7 +91,7 @@ include __DIR__ . '/includes/header.php';
                     <?php if (!$rows): ?><tr><td colspan="5" class="text-center text-muted py-4"><?= e(t('No officer records found.')) ?></td></tr><?php endif; ?>
                     <?php foreach ($rows as $row): ?>
                         <tr>
-                            <td><?php echo e($row['department_name']); ?></td>
+                            <td><?php echo e(t($row['department_name'])); ?></td>
                             <td><?php echo e($row['officer_name']); ?></td>
                             <td><?php echo e($row['zones'] ?: '-'); ?></td>
                             <td><?php echo e($row['wards'] ?: '-'); ?></td>
