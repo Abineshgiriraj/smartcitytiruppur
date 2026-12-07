@@ -267,7 +267,7 @@ include __DIR__ . '/../includes/employee-header.php';
         <div class="col-12 d-flex gap-2 flex-wrap mt-3">
           <button class="btn btn-primary" type="submit"><i class="bi bi-funnel me-1"></i> Generate Report</button>
           <a href="<?php echo e(url('employee/icts-reports.php?' . http_build_query($exportQuery))); ?>" class="btn btn-outline-success"><i class="bi bi-filetype-csv me-1"></i> Export CSV</a>
-          <button type="button" onclick="var u=new URL(location.href);u.searchParams.set('export','print');window.open(u.toString(),'_blank','noopener');" class="btn btn-outline-secondary"><i class="bi bi-printer me-1"></i> Print / PDF</button>
+          <button type="submit" name="export" value="print" class="btn btn-outline-secondary"><i class="bi bi-printer me-1"></i> Print / PDF</button>
         </div>
       </form>
     </div>
