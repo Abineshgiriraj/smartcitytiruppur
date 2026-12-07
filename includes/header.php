@@ -40,6 +40,12 @@ try {
     <link href="<?php echo e(url('assets/css/citizen-refresh.css?v=20261121b')); ?>" rel="stylesheet">
     <link href="<?php echo e(url('assets/css/civic-modern.css?v=20261124')); ?>" rel="stylesheet">
     <link href="<?php echo e(url('assets/css/neo-civic-experience.css?v=20261124')); ?>" rel="stylesheet">
+<style>
+.public-language-picker .form-select {width:auto; min-width:105px; color:#153b64; background-color:#fff; border-radius:100px; font:inherit; font-size:13px; cursor:pointer;}
+.public-language-picker option {color:#153b64; background:#fff;}
+html[lang="ta"] .neo-hero h1, html[lang="hi"] .neo-hero h1, html[lang="ml"] .neo-hero h1 {font-size:clamp(2.5rem,5vw,5.4rem); line-height:1.25; letter-spacing:normal; overflow-wrap:break-word;}
+html:not([lang="en"]) .neo-home h1, html:not([lang="en"]) .neo-home h2, html:not([lang="en"]) .brand-copy {letter-spacing:normal;}
+</style>
 </head>
 <body class="public-body">
 <header class="public-header">
@@ -57,16 +63,19 @@ try {
                 </a>
             </div>
             <div class="utility-right d-flex align-items-center gap-3">
-                <div class="dropdown">
-                    <button class="btn btn-sm btn-outline-light dropdown-toggle rounded-pill" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="<?= e(t('Language')) ?>">
-                        <i class="bi bi-globe me-1" aria-hidden="true"></i><?= e(['en'=>'English','ta'=>'தமிழ்','hi'=>'हिन्दी','ml'=>'മലയാളം'][$language]) ?>
-                    </button>
-                    <ul class="dropdown-menu dropdown-menu-end">
+                <div class="public-language-picker d-inline-flex align-items-center gap-1">
+                    <i class="bi bi-globe" aria-hidden="true"></i>
+                    <select id="public-language" class="form-select form-select-sm" aria-label="<?= e(t('Language')) ?>">
                         <?php foreach (['en'=>'English','ta'=>'தமிழ்','hi'=>'हिन्दी','ml'=>'മലയാളം'] as $code=>$label): ?>
-                            <li><a class="dropdown-item<?= $language === $code ? ' active' : '' ?>" lang="<?= e($code) ?>" href="<?= e(public_language_link($code)) ?>" <?= $language === $code ? 'aria-current="true"' : '' ?>><?= e($label) ?></a></li>
+                            <option lang="<?= e($code) ?>" value="<?= e(public_language_link($code)) ?>" <?= $language === $code ? 'selected' : '' ?>><?= e($label) ?></option>
                         <?php endforeach; ?>
-                    </ul>
+                    </select>
                 </div>
+                <script>
+                document.getElementById('public-language').addEventListener('change', function () {
+                    window.location.assign(this.value);
+                });
+                </script>
                 <a href="<?php echo e(url('employee/login.php')); ?>"><i class="bi bi-person-lock me-1"></i><?php echo e(t('login')); ?></a>
             </div>
         </div>
