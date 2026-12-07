@@ -406,7 +406,7 @@ include __DIR__ . '/includes/header.php';
                 <div class="row g-3">
                     <div class="col-md-4">
                         <label class="form-label fw-semibold required"><?= e(t('Citizen Full Name')) ?></label>
-                        <input class="form-control" name="name" value="<?php echo e($old['name'] ?? ''); ?>" placeholder="Enter your full name" required>
+                        <input class="form-control" name="name" value="<?php echo e($old['name'] ?? ''); ?>" placeholder="<?= e(t('Enter your full name')) ?>" required>
                     </div>
                     <div class="col-md-4">
                         <label class="form-label fw-semibold required"><?= e(t('Mobile Number')) ?></label>
@@ -460,7 +460,7 @@ include __DIR__ . '/includes/header.php';
                         <div class="input-group">
                             <span class="input-group-text bg-light"><i class="bi bi-pin-map"></i></span>
                             <input class="form-control form-control-lg" id="location_name" name="location_name"
-                                   placeholder="Enter area, colony, street or landmark..."
+                                   placeholder="<?= e(t('Enter area, colony, street or landmark...')) ?>"
                                    value="<?php echo e($old['location_name'] ?? ($old['street_name'] ?? '')); ?>" required>
                         </div>
                         <div class="form-text small"><?= e(t('Enter your locality or nearest landmark.')) ?></div>
@@ -523,7 +523,7 @@ include __DIR__ . '/includes/header.php';
                     <!-- Door No / Building -->
                     <div class="col-md-6">
                         <label class="form-label fw-semibold"><?= e(t('Door No / Flat / Building / Plot No')) ?> <span class="text-muted fw-normal"><?= e(t('(Optional)')) ?></span></label>
-                        <input class="form-control" id="door_no" name="door_no" value="<?php echo e($old['door_no'] ?? ''); ?>" placeholder="e.g. Door No. 14-B, 2nd Floor">
+                        <input class="form-control" id="door_no" name="door_no" value="<?php echo e($old['door_no'] ?? ''); ?>" placeholder="<?= e(t('e.g. Door No. 14-B, 2nd Floor')) ?>">
                     </div>
 
                     
@@ -544,7 +544,7 @@ include __DIR__ . '/includes/header.php';
                             <option value=""><?= e(t('Select Department')) ?></option>
                             <?php foreach ($departments as $department): ?>
                                 <option value="<?php echo (int)$department['id']; ?>" <?php echo ((string)($old['department_id'] ?? '') === (string)$department['id']) ? 'selected' : ''; ?>>
-                                    <?php echo e($department['department_name']); ?>
+                                    <?php echo e(t($department['department_name'])); ?>
                                 </option>
                             <?php endforeach; ?>
                         </select>
@@ -562,7 +562,7 @@ include __DIR__ . '/includes/header.php';
                             <option value=""><?= e(t('Select complaint category')) ?></option>
                             <?php foreach ($initialOptions as $categoryOption): ?>
                                 <option value="<?php echo (int)$categoryOption['id']; ?>" <?php echo ((int)$categoryOption['id'] === $currentCategory) ? 'selected' : ''; ?>>
-                                    <?php echo e($categoryOption['category_name'] . ' (' . $categoryOption['sla_days'] . ' days)'); ?>
+                                    <?php echo e(t($categoryOption['category_name']) . ' (' . $categoryOption['sla_days'] . ' ' . t('days') . ')'); ?>
                                 </option>
                             <?php endforeach; ?>
                         </select>
@@ -586,13 +586,13 @@ include __DIR__ . '/includes/header.php';
                             </button>
                         </div>
                         <textarea class="form-control" id="complaint_description" name="description" rows="4"
-                                  placeholder="Describe findings, observations, and issues noted during inspection or grievance..." required><?php echo e($old['description'] ?? ($old['description_english'] ?? '')); ?></textarea>
+                                  placeholder="<?= e(t('Describe findings, observations, and issues noted during inspection or grievance...')) ?>" required><?php echo e($old['description'] ?? ($old['description_english'] ?? '')); ?></textarea>
                         <div class="form-text small"><?= e(t('Type your complaint or click')) ?> <strong><?= e(t('Voice Input')) ?></strong> <?= e(t('to speak in English or Tamil.')) ?></div>
                     </div>
                    <!-- Assessment No -->
                     <div class="col-md-6">
                         <label class="form-label fw-semibold"><?= e(t('Assessment No')) ?> <span class="text-muted fw-normal"><?= e(t('(Optional)')) ?></span></label>
-                        <input class="form-control" name="assessment_no" value="<?php echo e($old['assessment_no'] ?? ''); ?>" placeholder="Enter assessment / tax number if available">
+                        <input class="form-control" name="assessment_no" value="<?php echo e($old['assessment_no'] ?? ''); ?>" placeholder="<?= e(t('Enter assessment / tax number if available')) ?>">
                     </div> 
                 </div>
             </div>
@@ -638,7 +638,7 @@ include __DIR__ . '/includes/header.php';
                             </div>
                             <div>
                                 <label class="form-label fw-semibold required"><?= e(t('Enter Above Code')) ?></label>
-                                <input class="form-control form-control-lg" name="captcha_answer" placeholder="Type the characters above" autocomplete="off" required>
+                                <input class="form-control form-control-lg" name="captcha_answer" placeholder="<?= e(t('Type the characters above')) ?>" autocomplete="off" required>
                                 <div class="form-text small"><?= e(t('Case-insensitive verification.')) ?></div>
                             </div>
                         </div>
@@ -669,7 +669,7 @@ include __DIR__ . '/includes/header.php';
                 <h5 class="modal-title fw-bold" id="voiceInputModalLabel">
                     <i class="bi bi-pencil-fill text-dark me-2"></i><?= e(t('Voice Input & Recording')) ?>
                 </h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="<?= e(t('Close')) ?>"></button>
             </div>
             <div class="modal-body p-4">
                 <!-- Select Language -->
