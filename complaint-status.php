@@ -104,17 +104,17 @@ include __DIR__ . '/includes/header.php';
                         <div class="form-check form-check-inline"><input class="form-check-input" type="radio" name="search_type" id="type_mobile" value="mobile" <?php echo $searchType === 'mobile' ? 'checked' : ''; ?>><label class="form-check-label" for="type_mobile"><?= e(t('Mobile Number')) ?></label></div>
                     </div>
                     <div class="tracking-form">
-                        <div class="tracking-input"><input class="form-control" name="reference_no" value="<?php echo e($referenceNo); ?>" placeholder="Complaint Reference No"><i class="bi bi-person"></i></div>
+                        <div class="tracking-input"><input class="form-control" name="reference_no" value="<?php echo e($referenceNo); ?>" placeholder="<?= e(t('Complaint Reference No')) ?>"><i class="bi bi-person"></i></div>
                         <span class="tracking-or"><?= e(t('(Or)')) ?></span>
-                        <div class="tracking-input"><input class="form-control" id="tracking_mobile" name="mobile_no" maxlength="10" value="<?php echo e($mobileNo); ?>" placeholder="Enter Mobile No"><i class="bi bi-shield-lock"></i></div>
-                        <button class="tracking-submit" type="submit" aria-label="Search"><i class="bi bi-search"></i></button>
+                        <div class="tracking-input"><input class="form-control" id="tracking_mobile" name="mobile_no" maxlength="10" value="<?php echo e($mobileNo); ?>" placeholder="<?= e(t('Enter Mobile No')) ?>"><i class="bi bi-shield-lock"></i></div>
+                        <button class="tracking-submit" type="submit" aria-label="<?= e(t('Search')) ?>"><i class="bi bi-search"></i></button>
                     </div>
                     <div id="mobile_otp_area" class="tracking-otp <?php echo $searchType === 'mobile' ? '' : 'd-none'; ?>">
                         <div class="row g-2 align-items-center"><div class="col-md-4"><button class="btn btn-outline-info w-100" type="button" data-send-otp data-mobile-target="#tracking_mobile" data-purpose="tracking"><?= e(t('Send OTP')) ?></button></div><div class="col-md-4"><input class="form-control" id="tracking_otp" maxlength="6" placeholder="6-digit OTP"></div><div class="col-md-4"><button class="btn btn-outline-success w-100" type="button" data-verify-otp data-mobile-target="#tracking_mobile" data-otp-target="#tracking_otp" data-purpose="tracking"><?= e(t('Verify OTP')) ?></button></div><div class="col-12"><span data-otp-state class="small text-muted"><?= e(t('Mobile search requires OTP verification.')) ?></span></div></div>
                     </div>
                 </form>
             </div>
-            <aside class="side-service-panel" aria-label="Quick Services">
+            <aside class="side-service-panel" aria-label="<?= e(t('Quick Services')) ?>">
                 <div class="side-service-title"><?= e(t('Quick Services')) ?></div>
                 <a class="side-service-item" href="<?php echo e(url('new-complaint.php')); ?>"><i class="bi bi-pencil-square"></i><span><strong><?= e(t('New Complaint')) ?></strong><small><?= e(t('What is troubling you?')) ?></small></span></a>
                 <a class="side-service-item" href="<?php echo e(url('complaint-status.php')); ?>"><i class="bi bi-search"></i><span><strong><?= e(t('Track Complaint')) ?></strong><small><?= e(t('What happened so far?')) ?></small></span></a>
@@ -150,8 +150,8 @@ include __DIR__ . '/includes/header.php';
                 <div class="row g-4">
                     <div class="col-md-6"><dl class="detail-list">
                         <dt><?= e(t('Complaint Status')) ?></dt><dd><?= e($complaint['status']) ?></dd>
-                        <dt><?= e(t('Department')) ?></dt><dd><?= e($complaint['department_name']) ?></dd>
-                        <dt><?= e(t('Category')) ?></dt><dd><?= e($complaint['category_name']) ?></dd><dt><?= e(t('Submission source')) ?></dt><dd><?= e($complaint['source']??'—') ?></dd>
+                        <dt><?= e(t('Department')) ?></dt><dd><?= e(t($complaint['department_name'])) ?></dd>
+                        <dt><?= e(t('Category')) ?></dt><dd><?= e(t($complaint['category_name'])) ?></dd><dt><?= e(t('Submission source')) ?></dt><dd><?= e($complaint['source']??'—') ?></dd>
                     </dl></div>
                     <div class="col-md-6"><dl class="detail-list">
                         <dt><?= e(t('Assigned Officer')) ?></dt><dd><?= e($complaint['officer_name'] ?: 'Awaiting assignment') ?></dd>
