@@ -72,7 +72,7 @@ include __DIR__ . '/includes/header.php';
                 <article class="frequent-card">
                     <div class="frequent-icon"><i class="bi <?php echo e(['bi-droplet','bi-receipt','bi-lightbulb','bi-bug','bi-trash3','bi-water','bi-tools','bi-buildings'][$index % 8]); ?>"></i></div>
                     <div>
-                        <h3><?php echo e($row['category_name']); ?></h3>
+                        <h3><?php echo e(t($row['category_name'])); ?></h3>
                         <div class="frequent-numbers">
                             <span><?= e(t('Total')) ?><b><?php echo (int)$row['total']; ?></b></span>
                             <span><?= e(t('Pending')) ?><b><?php echo (int)$row['pending']; ?></b></span>
