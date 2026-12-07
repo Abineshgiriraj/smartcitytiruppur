@@ -26,16 +26,24 @@ function render_print_report(string $title, array $columns, iterable $rows, arra
     string $note = '', array $totals = [], array $numeric = [], string $orientation = 'landscape'): never
 {
     $orientation = $orientation === 'portrait' ? 'portrait' : 'landscape';
+    $backQuery = $_GET;
+    unset($backQuery['export']);
+    $backUrl = '?' . http_build_query($backQuery, '', '&', PHP_QUERY_RFC3986);
     $fields = array_keys($columns);
     $n = count($fields) + 1;
     $escape = static fn($v): string => htmlspecialchars((string)($v ?? ''), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
     $weights = [];
     foreach ($fields as $field) {
-        $weights[$field] = in_array($field, $numeric, true) ? 1.0 :
-            (preg_match('/label|name|department|category|officer|owner|description|ladder/i', (string)$field) ? 2.6 : 1.35);
+        $weights[$field] = match (true) {
+            in_array($field, $numeric, true) => 1.0,
+            preg_match('/category|description|ladder|group_name|label/i', (string)$field) === 1 => 3.0,
+            preg_match('/officer|department|citizen_name/i', (string)$field) === 1 => 2.3,
+            preg_match('/mobile|_at|date|first_seen|last_seen/i', (string)$field) === 1 => 1.65,
+            default => 1.25,
+        };
     }
     $sum = array_sum($weights) + 0.65;
-    $font = count($fields) > 10 ? '8.2pt' : '9.5pt';
+    $font = count($fields) > 10 ? '8.5pt' : '9.5pt';
     $generated = (new DateTimeImmutable('now', new DateTimeZone('Asia/Kolkata')))->format('d M Y, h:i A') . ' IST';
     header('Content-Type: text/html; charset=utf-8');
     header('Cache-Control: no-store, private');
@@ -57,6 +65,9 @@ function render_print_report(string $title, array $columns, iterable $rows, arra
 body{margin:0;color:#182c40;background:#eef3f7;font:<?= $font ?> / 1.4 Arial,"Noto Sans Tamil","Nirmala UI",sans-serif}
 .print-tools{max-width:<?= $orientation==='portrait'?'190':'277' ?>mm;margin:16px auto;display:flex;gap:10px;align-items:center;padding:0 10px}
 .print-tools button{background:#175d91;color:#fff;border:0;border-radius:6px;padding:10px 18px;cursor:pointer;font:600 14px Arial}
+.print-tools{flex-wrap:wrap}
+.print-tools .back-link{display:inline-flex;align-items:center;gap:6px;color:#175d91;background:#fff;border:1px solid #a7c0d5;border-radius:6px;padding:9px 14px;text-decoration:none;font:600 14px Arial}
+.print-tools .back-link:hover{background:#eaf3fa}
 .print-tools span{color:#41566b;font-size:12px}
 .sheet{width:100%;max-width:<?= $orientation==='portrait'?'190':'277' ?>mm;margin:0 auto 20px;background:white;padding:8mm;box-shadow:0 4px 18px #1a35551a}
 .report-table{border-collapse:collapse;width:100%;table-layout:fixed}
@@ -96,6 +107,7 @@ h1{margin:4mm 0 3mm;text-align:center;font-size:15pt;line-height:1.25}
 </head>
 <body>
 <div class="print-tools">
+<a class="back-link" href="<?= $escape($backUrl) ?>">&#8592; Back to Reports</a>
 <button type="button" onclick="window.print()">Print / Save PDF</button>
 <span>Recommended: A4 <?= $escape($orientation) ?>. Turn off browser headers and footers if they duplicate the report footer.</span>
 </div>
