@@ -246,51 +246,42 @@ function setting(string $key, string $default = ''): string
 
 function current_language(): string
 {
-    $allowed = ['en', 'ta'];
-
-    if (isset($_GET['lang']) && in_array($_GET['lang'], $allowed, true)) {
-        $_SESSION['language'] = $_GET['lang'];
+    $allowed = ['en', 'ta', 'hi', 'ml'];
+    $requested = $_GET['lang'] ?? null;
+    if (is_string($requested) && in_array($requested, $allowed, true)) {
+        $_SESSION['language'] = $requested;
     }
+    $saved = $_SESSION['language'] ?? 'en';
+    return is_string($saved) && in_array($saved, $allowed, true) ? $saved : 'en';
+}
 
-    return $_SESSION['language'] ?? 'en';
+function public_language_catalog(): array
+{
+    static $catalog = null;
+    if ($catalog === null) {
+        $path = __DIR__ . '/../languages/public.json';
+        $raw = is_readable($path) ? file_get_contents($path) : false;
+        $decoded = is_string($raw) ? json_decode($raw, true) : null;
+        $catalog = is_array($decoded) ? $decoded : [];
+    }
+    return $catalog;
 }
 
 function t(string $key): string
 {
-    $translations = [
-        'en' => [
-            'home' => 'Home',
-            'complaints' => 'Complaints',
-            'new_complaint' => 'New Complaint',
-            'complaint_status' => 'Complaint Status',
-            'escalation_period' => 'Escalation Period',
-            'contacts' => 'Contacts',
-            'department_contacts' => 'Department Contacts',
-            'grievance_contacts' => 'Grievance Redressal Contacts',
-            'site_manager' => 'Site Manager',
-            'dashboard' => 'Dashboard',
-            'feedback' => 'Feedback',
-            'login' => 'Employee Login',
-        ],
-        'ta' => [
-            'home' => 'முகப்பு',
-            'complaints' => 'புகார்கள்',
-            'new_complaint' => 'புதிய புகார்',
-            'complaint_status' => 'புகார் நிலை',
-            'escalation_period' => 'தீர்வு காலம்',
-            'contacts' => 'தொடர்புகள்',
-            'department_contacts' => 'துறை தொடர்புகள்',
-            'grievance_contacts' => 'குறைதீர்ப்பு தொடர்புகள்',
-            'site_manager' => 'தள மேலாளர்',
-            'dashboard' => 'தகவல் பலகை',
-            'feedback' => 'கருத்து',
-            'login' => 'பணியாளர் உள்நுழைவு',
-        ],
-    ];
+    $catalog = public_language_catalog();
+    return $catalog[current_language()][$key] ?? $catalog['en'][$key] ?? $key;
+}
 
-    $language = current_language();
-
-    return $translations[$language][$key] ?? $translations['en'][$key] ?? $key;
+function public_language_link(string $language): string
+{
+    $query = [];
+    foreach ($_GET as $key => $value) {
+        // Preserve navigation and search parameters, never POST bodies.
+        if ($key !== 'lang' && is_string($value)) $query[$key] = $value;
+    }
+    $query['lang'] = $language;
+    return '?' . http_build_query($query, '', '&', PHP_QUERY_RFC3986);
 }
 
 function resolve_zone_id_for_ward(int $wardId): ?int
