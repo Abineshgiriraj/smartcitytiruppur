@@ -48,6 +48,7 @@ html:not([lang="en"]) .neo-home h1, html:not([lang="en"]) .neo-home h2, html:not
 </style>
 </head>
 <body class="public-body">
+<?php require __DIR__ . '/public-ui-translator.php'; ?>
 <header class="public-header">
     <div class="utility-strip">
         <div class="container-xxl d-flex flex-wrap justify-content-between align-items-center gap-2">
