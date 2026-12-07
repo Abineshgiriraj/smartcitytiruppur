@@ -102,11 +102,12 @@ html:not([lang="en"]) .neo-home h1, html:not([lang="en"]) .neo-home h2, html:not
                         <a class="nav-link <?php echo $activePage === 'home' ? 'active' : ''; ?>" href="<?php echo e(url('index.php')); ?>"><?php echo e(t('home')); ?></a>
                     </li>
                     <li class="nav-item dropdown">
-                        <a class="nav-link dropdown-toggle <?php echo $activePage === 'complaints' ? 'active' : ''; ?>" href="#" role="button" data-bs-toggle="dropdown"><?php echo e(t('complaints')); ?></a>
+                        <a class="nav-link dropdown-toggle <?php echo in_array($activePage, ['complaints', 'feedback'], true) ? 'active' : ''; ?>" href="#" role="button" data-bs-toggle="dropdown"><?php echo e(t('complaints')); ?></a>
                         <ul class="dropdown-menu">
                             <li><a class="dropdown-item" href="<?php echo e(url('new-complaint.php')); ?>"><span>›</span><?php echo e(t('new_complaint')); ?></a></li>
                             <li><a class="dropdown-item" href="<?php echo e(url('complaint-status.php')); ?>"><span>›</span><?php echo e(t('complaint_status')); ?></a></li>
                             <li><a class="dropdown-item" href="<?php echo e(url('escalation-period.php')); ?>"><span>›</span><?php echo e(t('escalation_period')); ?></a></li>
+                            <li><a class="dropdown-item<?= $activePage === 'feedback' ? ' active' : '' ?>" href="<?= e(url('feedback.php')) ?>"<?= $activePage === 'feedback' ? ' aria-current="page"' : '' ?>><span>›</span><?= e(t('feedback')) ?></a></li>
                         </ul>
                     </li>
                     <li class="nav-item dropdown">
@@ -114,7 +115,6 @@ html:not([lang="en"]) .neo-home h1, html:not([lang="en"]) .neo-home h2, html:not
                         <ul class="dropdown-menu">
                             <li><a class="dropdown-item" href="<?php echo e(url('department-contacts.php')); ?>"><span>›</span><?php echo e(t('department_contacts')); ?></a></li>
                             <li><a class="dropdown-item" href="<?php echo e(url('grievance-contacts.php')); ?>"><span>›</span><?php echo e(t('grievance_contacts')); ?></a></li>
-                            <li><a class="dropdown-item" href="<?php echo e(url('site-manager.php')); ?>"><span>›</span><?php echo e(t('site_manager')); ?></a></li>
                         </ul>
                     </li>
                     <li class="nav-item">
