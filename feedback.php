@@ -58,31 +58,31 @@ include __DIR__ . '/includes/header.php';
     .feedback-clear:focus-within {outline:2px solid #176da4; outline-offset:2px;}
     @media (max-width: 360px) {.feedback-star {width:34px;}}
 </style>
-<section class="page-banner"><div class="container-xxl"><h1 class="fw-bold">Feedback</h1><p class="mb-0">Tell us about your experience with municipal grievance services.</p></div></section>
+<section class="page-banner"><div class="container-xxl"><h1 class="fw-bold"><?= e(t('Feedback')) ?></h1><p class="mb-0"><?= e(t('Tell us about your experience with municipal grievance services.')) ?></p></div></section>
 
 <div class="container-xxl py-5">
     <div class="row justify-content-center">
         <div class="col-lg-8">
-            <?php if ($errors): ?><div class="alert alert-danger"><ul class="mb-0"><?php foreach ($errors as $error): ?><li><?php echo e($error); ?></li><?php endforeach; ?></ul></div><?php endif; ?>
+            <?php if ($errors): ?><div class="alert alert-danger"><ul class="mb-0"><?php foreach ($errors as $error): ?><li><?php echo e(t($error)); ?></li><?php endforeach; ?></ul></div><?php endif; ?>
             <form method="post" class="card content-card p-4 p-lg-5" style="position:relative;">
                 <?php echo csrf_field(); ?>
                 <?php echo feedback_form_guard_fields('public_feedback'); ?>
                 <div class="row g-3">
                     <div class="col-md-6">
-                        <label class="form-label required">Name</label>
+                        <label class="form-label required"><?= e(t('Name')) ?></label>
                         <input class="form-control" name="name" maxlength="120" value="<?php echo e($nameVal); ?>" required>
                     </div>
                     <div class="col-md-6">
-                        <label class="form-label required">Mobile Number</label>
+                        <label class="form-label required"><?= e(t('Mobile Number')) ?></label>
                         <input class="form-control" name="mobile_no" maxlength="10" pattern="[6-9][0-9]{9}" title="Enter a valid 10-digit Indian mobile number" value="<?php echo e($mobileVal); ?>" required>
                     </div>
                     <div class="col-md-8">
-                        <label class="form-label">Email</label>
+                        <label class="form-label"><?= e(t('Email')) ?></label>
                         <input class="form-control" type="email" name="email" maxlength="150" value="<?php echo e($emailVal); ?>">
                     </div>
                     <div class="col-md-4">
                         <fieldset>
-                            <legend class="form-label float-none w-auto mb-1" style="font-size:inherit;">Rating (Optional)</legend>
+                            <legend class="form-label float-none w-auto mb-1" style="font-size:inherit;"><?= e(t('Rating (Optional)')) ?></legend>
                             <div class="feedback-stars" id="feedback-stars">
                                 <?php for ($r = 1; $r <= 5; $r++): ?>
                                     <label class="feedback-star" title="<?= $r ?> star<?= $r === 1 ? '' : 's' ?>">
@@ -93,22 +93,22 @@ include __DIR__ . '/includes/header.php';
                                 <?php endfor; ?>
                                 <label class="feedback-clear small text-muted text-decoration-underline ms-1" style="cursor:pointer;">
                                     <input class="visually-hidden" type="radio" name="rating" value="" <?= !in_array($ratingVal, ['1','2','3','4','5'], true) ? 'checked' : '' ?>>
-                                    Clear
+                                    <?= e(t('Clear')) ?>
                                 </label>
                             </div>
                         </fieldset>
                     </div>
                     <div class="col-12">
                         <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
-                            <label class="form-label required mb-0" for="feedback-message">Feedback</label>
+                            <label class="form-label required mb-0" for="feedback-message"><?= e(t('Feedback')) ?></label>
                             <button type="button" class="btn btn-outline-primary btn-sm fw-semibold shadow-sm" data-bs-toggle="modal" data-bs-target="#feedbackVoiceModal">
-                                <i class="bi bi-mic-fill me-1 text-danger" aria-hidden="true"></i> Voice Input
+                                <i class="bi bi-mic-fill me-1 text-danger" aria-hidden="true"></i> <?= e(t('Voice Input')) ?>
                             </button>
                         </div>
                         <textarea class="form-control" id="feedback-message" name="feedback" rows="6" maxlength="2000" required><?php echo e($messageVal); ?></textarea>
-                        <div class="form-text">Type your feedback or use Voice Input in English or Tamil (up to 2,000 characters).</div>
+                        <div class="form-text"><?= e(t('Type your feedback or use Voice Input in English or Tamil (up to 2,000 characters).')) ?></div>
                     </div>
-                    <div class="col-12"><button class="btn btn-primary btn-lg" type="submit">Submit Feedback</button></div>
+                    <div class="col-12"><button class="btn btn-primary btn-lg" type="submit"><?= e(t('Submit Feedback')) ?></button></div>
                 </div>
             </form>
         </div>
@@ -119,24 +119,24 @@ include __DIR__ . '/includes/header.php';
     <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
         <div class="modal-content border-0 shadow">
             <div class="modal-header border-bottom py-3">
-                <h5 class="modal-title fw-bold" id="feedbackVoiceTitle"><i class="bi bi-mic-fill me-2" aria-hidden="true"></i>Voice Input</h5>
+                <h5 class="modal-title fw-bold" id="feedbackVoiceTitle"><i class="bi bi-mic-fill me-2" aria-hidden="true"></i><?= e(t('Voice Input')) ?></h5>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
             <div class="modal-body p-4">
-                <label class="form-label fw-semibold" for="feedbackVoiceLang">Select Language:</label>
+                <label class="form-label fw-semibold" for="feedbackVoiceLang"><?= e(t('Select Language:')) ?></label>
                 <select class="form-select form-select-lg mb-3" id="feedbackVoiceLang">
                     <option value="en-IN">English (India)</option>
                     <option value="ta-IN">Tamil (தமிழ்)</option>
                 </select>
-                <div id="feedbackVoiceStatus" class="small text-muted mb-3" role="status" aria-live="polite">Click Start speaking and allow microphone access.</div>
-                <label class="form-label fw-semibold" for="feedbackVoiceText">Transcribed Text:</label>
+                <div id="feedbackVoiceStatus" class="small text-muted mb-3" role="status" aria-live="polite"><?= e(t('Click Start speaking and allow microphone access.')) ?></div>
+                <label class="form-label fw-semibold" for="feedbackVoiceText"><?= e(t('Transcribed Text:')) ?></label>
                 <textarea class="form-control" id="feedbackVoiceText" rows="6" maxlength="2000" placeholder="Your speech will appear here..."></textarea>
-                <div class="form-text">Review and edit the text before adding it to your feedback. Speech recognition may use your browser provider's online service.</div>
+                <div class="form-text"><?= e(t('Review and edit the text before adding it to your feedback. Speech recognition may use your browser provider\'s online service.')) ?></div>
             </div>
             <div class="modal-footer d-flex flex-wrap gap-2">
-                <button type="button" class="btn btn-outline-primary" id="feedbackVoiceStart"><i class="bi bi-mic me-1" aria-hidden="true"></i> Start speaking</button>
-                <button type="button" class="btn btn-outline-secondary" id="feedbackVoiceStop" disabled>Stop</button>
-                <button type="button" class="btn btn-primary fw-semibold" id="feedbackVoiceUse"><i class="bi bi-check-lg me-1" aria-hidden="true"></i> Use Text</button>
+                <button type="button" class="btn btn-outline-primary" id="feedbackVoiceStart"><i class="bi bi-mic me-1" aria-hidden="true"></i> <?= e(t('Start speaking')) ?></button>
+                <button type="button" class="btn btn-outline-secondary" id="feedbackVoiceStop" disabled><?= e(t('Stop')) ?></button>
+                <button type="button" class="btn btn-primary fw-semibold" id="feedbackVoiceUse"><i class="bi bi-check-lg me-1" aria-hidden="true"></i> <?= e(t('Use Text')) ?></button>
             </div>
         </div>
     </div>
