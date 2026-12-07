@@ -190,7 +190,7 @@ if (($_GET['export'] ?? '') === 'print') {
         $numeric=['occurrences'];
     } elseif ($view === 'completed') {
         $meta['Status']=$completedStatus;
-        $columns=['reference_no'=>'Reference','citizen_name'=>'Citizen','department_name'=>'Department','category_name'=>'Category','zone_no'=>'Zone','ward_no'=>'Ward','status'=>'Status','resolved_at'=>'Resolved at','closed_at'=>'Closed at'];
+        $columns=['reference_no'=>'Reference','citizen_name'=>'Citizen','department_name'=>'Department','category_name'=>'Category','zone_no'=>'Zone','ward_no'=>'Ward','status'=>'Status','created_at'=>'Registered','resolved_at'=>'Resolved at','closed_at'=>'Closed at','officer_name'=>'Current officer'];
     } else {
         $columns=['group_name'=>'Area / Category','received'=>'Received','resolved'=>'Resolved','pending'=>'Pending','overdue'=>'SLA overdue','reopened'=>'Reopened','rate'=>'Resolution rate'];
         $numeric=['received','resolved','pending','overdue','reopened','rate'];
@@ -273,7 +273,7 @@ include __DIR__ . '/../includes/employee-header.php';
     </div>
     <div class="d-flex gap-2 no-print">
       <a href="<?php echo e(url('employee/complaint-centre.php?' . http_build_query($exportParams))); ?>" class="btn btn-outline-success btn-sm"><i class="bi bi-filetype-csv me-1"></i> Export CSV</a>
-      <button type="button" class="btn btn-outline-secondary btn-sm" onclick="var u=new URL(location.href);u.searchParams.set('export','print');window.open(u.toString(),'_blank','noopener');"><i class="bi bi-printer me-1"></i> Print</button>
+      <a class="btn btn-outline-secondary btn-sm" href="<?php echo e(url('employee/complaint-centre.php?' . http_build_query(array_merge($exportParams, ['export'=>'print'])))); ?>"><i class="bi bi-printer me-1"></i> Print / PDF</a>
     </div>
   </div>
   <div class="table-responsive">
