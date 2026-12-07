@@ -30,7 +30,7 @@ try {
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title><?php echo e($pageTitle); ?> | <?php echo e(APP_NAME); ?></title>
+    <title><?php echo e(t($pageTitle)); ?> | <?php echo e(APP_NAME); ?></title>
     <meta name="description" content="Tiruppur City Municipal Corporation public grievance redressal portal">
     <meta name="csrf-token" content="<?php echo e(csrf_token()); ?>">
     <link rel="preconnect" href="https://cdn.jsdelivr.net">
@@ -48,7 +48,7 @@ try {
             <div class="utility-left d-flex flex-wrap align-items-center gap-4">
                 <a href="tel:155304">
                     <i class="bi bi-telephone"></i>
-                    <span class="support-label">Customer Support:</span>
+                    <span class="support-label"><?= e(t('Customer Support:')) ?></span>
                     <strong>155304</strong>
                 </a>
                 <a href="mailto:<?php echo e(setting('support_email', 'commr.tiruppur@tn.gov.in')); ?>">
@@ -57,8 +57,16 @@ try {
                 </a>
             </div>
             <div class="utility-right d-flex align-items-center gap-3">
-                <a href="?lang=en" class="<?php echo $language === 'en' ? 'active' : ''; ?>">English</a>
-                <a href="?lang=ta" class="<?php echo $language === 'ta' ? 'active' : ''; ?>">தமிழ்</a>
+                <div class="dropdown">
+                    <button class="btn btn-sm btn-outline-light dropdown-toggle rounded-pill" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="<?= e(t('Language')) ?>">
+                        <i class="bi bi-globe me-1" aria-hidden="true"></i><?= e(['en'=>'English','ta'=>'தமிழ்','hi'=>'हिन्दी','ml'=>'മലയാളം'][$language]) ?>
+                    </button>
+                    <ul class="dropdown-menu dropdown-menu-end">
+                        <?php foreach (['en'=>'English','ta'=>'தமிழ்','hi'=>'हिन्दी','ml'=>'മലയാളം'] as $code=>$label): ?>
+                            <li><a class="dropdown-item<?= $language === $code ? ' active' : '' ?>" lang="<?= e($code) ?>" href="<?= e(public_language_link($code)) ?>" <?= $language === $code ? 'aria-current="true"' : '' ?>><?= e($label) ?></a></li>
+                        <?php endforeach; ?>
+                    </ul>
+                </div>
                 <a href="<?php echo e(url('employee/login.php')); ?>"><i class="bi bi-person-lock me-1"></i><?php echo e(t('login')); ?></a>
             </div>
         </div>
@@ -69,8 +77,8 @@ try {
             <a class="navbar-brand brand-wrap" href="<?php echo e(url('index.php')); ?>">
                 <img src="<?php echo e(url('assets/images/trippurlogo.png')); ?>" alt="Tiruppur City Municipal Corporation" class="brand-emblem">
                 <span class="brand-copy">
-                    <strong>TIRUPPUR CITY</strong>
-                    <strong>MUNICIPAL CORPORATION</strong>
+                    <strong><?= e(t('TIRUPPUR CITY')) ?></strong>
+                    <strong><?= e(t('MUNICIPAL CORPORATION')) ?></strong>
                 </span>
                 <img src="<?php echo e(url('assets/images/tamilnadulogo.png')); ?>" alt="Government of Tamil Nadu" class="brand-state-emblem">
             </a>
