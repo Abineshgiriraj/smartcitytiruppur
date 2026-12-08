@@ -137,8 +137,35 @@ function handover_manual_review(PDO $pdo,array $c,int $stage,int $id,array $acti
     return $deny($reasons?implode('; ',$reasons).'.':'Existing routing authority check denied this officer. Review policy and mappings.');
 }
 
+/** Exclude outgoing/inactive-login officers before choosing an exact preference. */
+function handover_filter_pool(array $pool,int $source,array $targets,array $activeLogins):array {
+    $out=[];
+    foreach($pool as $row){
+        $id=(int)$row['id'];
+        if($id!==$source&&isset($activeLogins[$id])&&(!$targets||in_array($id,$targets,true)))$out[$id]=$row;
+    }
+    return array_values($out);
+}
+
+/** Existing-complaint handovers may fall back to independently authorized mapped officers.
+ * Future allocation rules must never silently bypass an unusable exact rule.
+ */
+function handover_exact_preference(array $mapped,?array $exact,bool $hasOtherExact,bool $currentComplaint):array {
+    if($exact!==null)return [$exact];
+    if($hasOtherExact&&!$currentComplaint)return [];
+    return $mapped;
+}
+
+function handover_exact_rule(PDO $pdo,array $c,int $stage):?array {
+    return handover_query($pdo,'SELECT da.officer_id,da.escalation_days,o.officer_name,o.designation
+        FROM department_allocations da JOIN officers o ON o.id=da.officer_id
+        WHERE da.department_id=? AND da.category_id=? AND da.zone_id=? AND da.ward_id=?
+          AND da.stage_no=? AND da.is_active=1 LIMIT 1',
+        [(int)$c['department_id'],(int)$c['category_id'],(int)$c['zone_id'],(int)$c['ward_id'],$stage])[0]??null;
+}
+
 /** Candidate pool uses the existing routing guards; no authority is invented or copied. */
-function handover_candidates(PDO $pdo,array $c,int $stage,bool $intake,int $source,array $targets,array $activeLogins,bool $manual=false):array {
+function handover_candidates(PDO $pdo,array $c,int $stage,bool $intake,int $source,array $targets,array $activeLogins,bool $manual=false,bool $currentComplaint=false):array {
     $category=(int)$c['category_id'];$department=(int)$c['department_id'];$ward=(int)$c['ward_id'];
     if(!valid_complaint_routing_context($pdo,$department,$category,(int)$c['zone_id'],$ward))return [];
     if($manual&&!$intake&&$targets){
@@ -157,24 +184,73 @@ function handover_candidates(PDO $pdo,array $c,int $stage,bool $intake,int $sour
     }else{
         if(pdf_stage1_quarantined_reason($category)!==null)return [];
         $pool=pdf_routing_candidates($pdo,$category,$stage,$department,$ward);
-        $rule=handover_query($pdo,'SELECT da.officer_id,o.officer_name,o.designation,da.escalation_days
-          FROM department_allocations da JOIN officers o ON o.id=da.officer_id AND o.is_active=1
-          WHERE da.department_id=? AND da.category_id=? AND da.zone_id=? AND da.ward_id=?
-            AND da.stage_no=? AND da.is_active=1 LIMIT 1',[$department,$category,(int)$c['zone_id'],$ward,$stage])[0]??null;
-        if($rule&&(int)$rule['officer_id']!==$source) {
+        $mapped=handover_filter_pool($pool,$source,$targets,$activeLogins);
+        $rule=handover_exact_rule($pdo,$c,$stage);
+        $hasOtherExact=$rule&&(int)$rule['officer_id']!==$source;
+        $exact=null;
+        if($hasOtherExact){
             $ruleId=(int)$rule['officer_id'];
             $policy=pdf_policy_routing_ready($pdo,$category);$step=$policy?pdf_policy_stage($policy,$stage):null;
-            if(!$step||(int)$rule['escalation_days']!==(int)$step['period_days']
-                ||!officer_stage_authorized($pdo,$category,$stage,$ruleId,$department,$ward))return [];
-            $pool=[['id'=>$ruleId,'officer_name'=>$rule['officer_name'],'designation'=>$rule['designation'],'ward_rank'=>0]];
+            if($step&&(int)$rule['escalation_days']===(int)$step['period_days']
+                &&isset($activeLogins[$ruleId])&&(!$targets||in_array($ruleId,$targets,true))
+                &&officer_stage_authorized($pdo,$category,$stage,$ruleId,$department,$ward)){
+                $exact=['id'=>$ruleId,'officer_name'=>$rule['officer_name'],'designation'=>$rule['designation'],'ward_rank'=>0];
+            }
         }
+        return handover_exact_preference($mapped,$exact,(bool)$hasOtherExact,$currentComplaint);
     }
-    $out=[];
-    foreach($pool as $row){$id=(int)$row['id'];
-        if($id!==$source&&isset($activeLogins[$id])&&(!$targets||in_array($id,$targets,true)))$out[$id]=$row;
-    }
-    return array_values($out);
+    return handover_filter_pool($pool,$source,$targets,$activeLogins);
 }
+
+/** Read-only diagnostics: distinguish missing coverage from login and policy blocks. */
+function handover_auto_diagnostics(PDO $pdo,array $c,int $stage,bool $intake,int $source,array $activeLogins):array {
+    $category=(int)$c['category_id'];$department=(int)$c['department_id'];$ward=(int)$c['ward_id'];
+    $scope=handover_query($pdo,'SELECT d.department_name,cc.category_name,z.zone_no,w.ward_no
+        FROM departments d JOIN complaint_categories cc ON cc.department_id=d.id
+        JOIN wards w ON w.id=? JOIN zones z ON z.id=w.zone_id
+        WHERE d.id=? AND cc.id=?',[$ward,$department,$category])[0]??[];
+    $policy=pdf_policy_routing_ready($pdo,$category);$step=$policy?pdf_policy_stage($policy,$stage):null;
+    $required=$intake?'Department / central intake':(string)($step['role_label']??'Unknown');
+    $scopeText=($scope['department_name']??('Department #'.$department)).' / '.($scope['category_name']??('Category #'.$category))
+        .' / Zone '.($scope['zone_no']??$c['zone_id']).' / Ward '.($scope['ward_no']??$ward).' / '.$required;
+    $notes=[];$near=[];
+    if($intake){
+        $notes[]='No eligible alternate intake officer with an active personal login was found. Verify the department or central intake configuration.';
+        return ['scope'=>$scopeText,'notes'=>$notes,'nearby'=>$near];
+    }
+    if($quarantine=pdf_stage1_quarantined_reason($category)){
+        $notes[]='Category is quarantined: '.$quarantine;
+        return ['scope'=>$scopeText,'notes'=>$notes,'nearby'=>$near];
+    }
+    if($rule=handover_exact_rule($pdo,$c,$stage)){
+        $id=(int)$rule['officer_id'];
+        if($id===$source)$notes[]='The exact allocation rule points to the outgoing officer; that officer is excluded.';
+        else{
+            $review=handover_manual_review($pdo,$c,$stage,$id,$activeLogins);
+            if($review['reason']!=='')$notes[]='Exact allocation rule: '.$review['reason'];
+        }
+    }else $notes[]='No active exact allocation rule exists for this complaint scope and stage.';
+    $mapped=pdf_routing_candidates($pdo,$category,$stage,$department,$ward);
+    $other=array_values(array_filter($mapped,static fn($o)=>(int)$o['id']!==$source));
+    $ready=handover_filter_pool($other,$source,[],$activeLogins);
+    $notes[]='Other authorized mapped officers: '.count($other).'; with active officer login: '.count($ready).'.';
+    // Show potentially relevant active officers for master-data review, not as eligible targets.
+    $nearRows=handover_query($pdo,'SELECT o.id,o.officer_name,o.designation,
+        EXISTS(SELECT 1 FROM officer_department_map m WHERE m.officer_id=o.id AND m.department_id=?) AS dept_match,
+        EXISTS(SELECT 1 FROM officer_ward_map m WHERE m.officer_id=o.id AND m.ward_id=?) AS ward_match
+        FROM officers o WHERE o.is_active=1 AND o.id<>? ORDER BY dept_match DESC,ward_match DESC,o.id',
+        [$department,$ward,$source]);
+    foreach($nearRows as $row){
+        $id=(int)$row['id'];
+        if(!isset($activeLogins[$id])||!pdf_policy_role_matches($required,(string)$row['designation']))continue;
+        $review=handover_manual_review($pdo,$c,$stage,$id,$activeLogins);
+        if($review['reason']!=='')$near[]=$review['reason'];
+        if(count($near)>=5)break;
+    }
+    if(!$ready)$notes[]='If a real replacement has been appointed, verify their department, category and ward mappings in Officer Mapping, and their stage designation before previewing again. No automatic assignment is made to an unauthorized officer.';
+    return ['scope'=>$scopeText,'notes'=>$notes,'nearby'=>$near];
+}
+
 function handover_choose(array $pool,array &$loads,bool $increment=true):?array {
     usort($pool,static fn($a,$b)=>[(int)($a['ward_rank']??0),$loads[(int)$a['id']]??0,(int)$a['id']]
         <=>[(int)($b['ward_rank']??0),$loads[(int)$b['id']]??0,(int)$b['id']]);
@@ -200,8 +276,8 @@ function handover_plan(PDO $pdo,array $input,bool $lock=false):array {
     $choose=function(array $c,int $stage,bool $intake,bool $increment=true)use($pdo,$source,$input,$activeLogins,&$loads,&$poolCache){
         // Manual choice applies only to current complaint handover, not future exact rules.
         $manual=$increment&&$input['method']!=='automatic';
-        $key=implode(':',[(int)$c['department_id'],(int)$c['category_id'],(int)$c['zone_id'],(int)$c['ward_id'],$stage,(int)$intake,(int)$manual]);
-        if(!isset($poolCache[$key]))$poolCache[$key]=handover_candidates($pdo,$c,$stage,$intake,$source,$input['targets'],$activeLogins,$manual);
+        $key=implode(':',[(int)$c['department_id'],(int)$c['category_id'],(int)$c['zone_id'],(int)$c['ward_id'],$stage,(int)$intake,(int)$manual,(int)$increment]);
+        if(!isset($poolCache[$key]))$poolCache[$key]=handover_candidates($pdo,$c,$stage,$intake,$source,$input['targets'],$activeLogins,$manual,$increment);
         return handover_choose($poolCache[$key],$loads,$increment);
     };
     foreach($rows as $c){
@@ -210,7 +286,7 @@ function handover_plan(PDO $pdo,array $input,bool $lock=false):array {
             foreach($input['filters'] as $field=>$v)if($v&&(int)$c[$field]!==$v)continue 2;
         }
         if(count($items)>=1000)throw new RuntimeException('Batch exceeds 1,000 complaints. Review and split into smaller transfers before disabling.');
-        $item=['complaint'=>$c,'context'=>null,'target'=>null,'error'=>'','alternatives'=>[]];
+        $item=['complaint'=>$c,'context'=>null,'target'=>null,'error'=>'','alternatives'=>[],'diagnostics'=>null];
         try{
             if(!in_array($c['status'],['Registered','Assigned','Acknowledged','In Progress','Reopened'],true))
                 throw new RuntimeException('Unknown complaint status; review first.');
@@ -226,7 +302,8 @@ function handover_plan(PDO $pdo,array $input,bool $lock=false):array {
                 }elseif($input['targets']){
                     $errors[]='Selected officers are not eligible for this intake assignment. Review department intake or central intake configuration.';
                 }
-                $alternatives=handover_candidates($pdo,$c,$ctx['stage'],$ctx['intake'],$source,[],$activeLogins);
+                $alternatives=handover_candidates($pdo,$c,$ctx['stage'],$ctx['intake'],$source,[],$activeLogins,false,true);
+                $item['diagnostics']=handover_auto_diagnostics($pdo,$c,$ctx['stage'],$ctx['intake'],$source,$activeLogins);
                 if(!$ctx['intake']&&$input['targets']){
                     // Also offer independently authorized mapped stage holders, not only the automatic exact-rule choice.
                     foreach(pdf_routing_candidates($pdo,(int)$c['category_id'],$ctx['stage'],(int)$c['department_id'],(int)$c['ward_id']) as $row){

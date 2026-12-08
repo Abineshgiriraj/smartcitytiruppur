@@ -147,6 +147,10 @@ $values=handover_query($pdo,"SELECT id,{$meta[1]} AS label FROM {$meta[0]} WHERE
 <?php foreach($plan['items'] as $i):?><tr><td><?=e($i['complaint']['reference_no'])?></td><td><?=e($i['complaint']['status'])?></td>
 <td><?=e(isset($i['context']['stage'])?($i['context']['intake']?'Intake':$i['context']['stage']):'Review')?></td>
 <td><?=e($i['complaint']['due_at']??'Not set')?></td><td><?php if($i['target']):?><span class="text-success fw-semibold"><?=e($i['target']['name'].' (#'.$i['target']['id'].')')?></span><?php else:?><div class="text-danger"><?=e($i['error'])?></div>
+<?php if(!empty($i['diagnostics'])):?><div class="small mt-2 fw-semibold"><?=e($i['diagnostics']['scope'])?></div>
+<ul class="small mb-2 ps-3"><?php foreach($i['diagnostics']['notes'] as $note):?><li><?=e($note)?></li><?php endforeach;?></ul>
+<?php if($i['diagnostics']['nearby']):?><details class="small mb-2"><summary>Potential officers requiring mapping review (not eligible yet)</summary><ul class="ps-3"><?php foreach($i['diagnostics']['nearby'] as $note):?><li><?=e($note)?></li><?php endforeach;?></ul></details><?php endif;?>
+<a class="small" href="<?=e(url('employee/masters.php?section=mappings'))?>">Review officer mappings</a><?php endif;?>
 <?php if(!empty($i['alternatives'])):?><div class="mt-2 small text-success fw-semibold">Eligible alternatives:</div>
 <?php foreach($i['alternatives'] as $alt):?><div class="small"><?=e($alt['name'].' (#'.$alt['id'].')')?></div><?php endforeach;?>
 <?php else:?><div class="small text-muted mt-2">No verified alternative found for this complaint.</div><?php endif;?>

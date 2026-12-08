@@ -22,3 +22,5 @@ Local test matrix (use a disposable clone, not production):
 No automatic reassignment of historical closed complaints, no automatic movement to a new department, no production deployment or database data changes from this commit.
 
 Manual single/multiple handovers may choose an independently authorized same-stage officer even if the automatic exact allocation rule names someone else. They do not change the existing future routing rule unless the separately reviewed departure workflow replaces it. Preview explains missing mappings, stage mismatch, revoked authority and active-login restrictions, and lists available alternatives. The final confirmation repeats all authority checks.
+
+Automatic current-complaint handover now considers independently authorized mapped alternatives if the preferred exact rule's holder is unavailable, while future exact routing retains the stricter rule. A blocked preview identifies the complaint scope, PDF role, exact rule, eligible/login-ready counts and potential officers whose mappings require review. No missing authority is automatically granted.
