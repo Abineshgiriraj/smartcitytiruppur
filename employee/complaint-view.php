@@ -222,6 +222,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($active->fetchColumn() !== false) {
                 throw new RuntimeException('Active assignment exists; review history before retrying.');
             }
+            if (function_exists('pdf_stage1_quarantined_reason')
+                && ($qReason = pdf_stage1_quarantined_reason((int)$fresh['category_id'])) !== null) {
+                throw new RuntimeException('Category routing is quarantined for manual review: ' . $qReason);
+            }
             $officerId = assign_officer_for_complaint(
                 $complaintId,
                 (int)$fresh['department_id'],

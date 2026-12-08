@@ -119,6 +119,11 @@ try {
 
         if (!$execute) {
             // Read-Only Preview Analysis
+            $quarReason = pdf_stage1_quarantined_reason($catId);
+            if ($quarReason !== null) {
+                echo "[SKIP] {$ref}: QUARANTINED_MANUAL_REVIEW_REQUIRED ({$quarReason})\n";
+                continue;
+            }
             $context = valid_complaint_routing_context($pdo, $deptId, $catId, $zoneId, $wardId);
             if (!$context) {
                 echo "[CHECK] {$ref}: INVALID_ROUTING_CONTEXT (Mismatched department, category, or ward/zone)\n";
@@ -201,6 +206,13 @@ try {
                 $pdo->rollBack();
                 $skipped++;
                 echo "[SKIP] {$ref} no longer pending or already assigned\n";
+                continue;
+            }
+
+            if ($pdfQuar = pdf_stage1_quarantined_reason((int)$fresh['category_id'])) {
+                $pdo->rollBack();
+                $skipped++;
+                echo "[SKIP] {$ref}: QUARANTINED_MANUAL_REVIEW_REQUIRED ({$pdfQuar})\n";
                 continue;
             }
 

@@ -16,6 +16,9 @@ function er_stage_officer_preview(
     if (!$step) return $none('No valid PDF stage definition');
     if ($stage < 2) return $none('Stage 1 is the original assignment');
     $category=(int)$complaint['category_id'];
+    if (function_exists('pdf_stage1_quarantined_reason') && pdf_stage1_quarantined_reason($category) !== null) {
+        return $none('Category quarantined — manual administrative review required');
+    }
     $department=(int)$complaint['department_id'];
     $zone=(int)$complaint['zone_id'];
     $ward=(int)$complaint['ward_id'];
@@ -83,6 +86,10 @@ function er_escalation_readiness(
         (int)$complaint['category_id'],(int)$complaint['zone_id'],(int)$complaint['ward_id']))
         return $result('blocked','Department/category/ward/zone mismatch',
             'The assigned routing context is invalid. Review the location and category mapping.');
+    if(function_exists('pdf_stage1_quarantined_reason')
+        && ($quarReason=pdf_stage1_quarantined_reason((int)$complaint['category_id']))!==null)
+        return $result('blocked','Manual review required — category quarantined',
+            $quarReason.' Automatic Stage-1 routing and backlog escalation remain blocked pending administrative confirmation.');
     if(!$policy)return $result('blocked','PDF policy not routable',
         'The official stage policy is missing, incomplete, or fails validation.');
     if($level<1||$level>(int)$policy['stage_count'])

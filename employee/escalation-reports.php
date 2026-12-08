@@ -62,6 +62,10 @@ function er_status_label(array $complaint): string
 }
 function er_next_preview(PDO $pdo, array $c, array $policy, int $level, bool $consistent): array
 {
+    if (function_exists('pdf_stage1_quarantined_reason')
+        && ($qReason = pdf_stage1_quarantined_reason((int)$c['category_id'])) !== null) {
+        return ['label'=>'Quarantined category — manual review required ('.$qReason.')', 'candidate'=>null];
+    }
     if (!$consistent) return ['label'=>'History or assignment needs review', 'candidate'=>null];
     if (in_array((string)$c['status'], ['Closed','Rejected','Resolved'], true))
         return ['label'=>'Complaint is completed', 'candidate'=>null];
@@ -355,7 +359,10 @@ if($tab==='stages') {
             $rawStageStmt->execute([(int)$r['id']]);
             $r['stages']=$rawStageStmt->fetchAll(PDO::FETCH_ASSOC);
         }
-        $r['ready']=$p!==null;
+        $r['quarantined'] = function_exists('pdf_stage1_quarantined_reason')
+            ? (pdf_stage1_quarantined_reason((int)$r['id']) !== null)
+            : false;
+        $r['ready']=$p!==null && !$r['quarantined'];
     }
     unset($r);
 }
@@ -518,7 +525,7 @@ include __DIR__.'/../includes/employee-header.php';
       <?php foreach($categoryRows as $c): ?><tr><td><?php echo e($c['department_name']); ?></td><td><strong><?php echo e($c['category_name']); ?></strong></td>
         <td><div class="er-stage-tags"><?php foreach($c['stages'] as $step): ?><span title="Stage <?php echo (int)$step['stage_no']; ?>, <?php echo (int)$step['period_days']; ?> days">L<?php echo (int)$step['stage_no']; ?> · <?php echo e($step['role_label']); ?> · <?php echo (int)$step['period_days']; ?>d</span><?php endforeach; ?><?php if(!$c['stages']): ?>No validated stages<?php endif; ?></div></td>
         <td><?php echo $c['ready']?(int)$c['total_days'].' days':'—'; ?></td>
-        <td><span class="er-state"><?php echo $c['ready']?'Routable PDF':'Needs review'; ?></span></td></tr><?php endforeach; ?>
+        <td><span class="er-state"><?php echo !empty($c['quarantined'])?'Quarantined — manual review':($c['ready']?'Routable PDF':'Needs review'); ?></span></td></tr><?php endforeach; ?>
       </tbody></table></div>
     </div>
     <?php if($categoryPages>1): ?><div class="er-pages"><a class="btn btn-sm btn-outline-secondary <?php echo $page<=1?'disabled':''; ?>" href="<?php echo e(er_link(['page'=>max(1,$page-1)])); ?>">Previous</a><span>Page <?php echo $page; ?> / <?php echo $categoryPages; ?></span><a class="btn btn-sm btn-outline-secondary <?php echo $page>=$categoryPages?'disabled':''; ?>" href="<?php echo e(er_link(['page'=>min($categoryPages,$page+1)])); ?>">Next</a></div><?php endif; ?>

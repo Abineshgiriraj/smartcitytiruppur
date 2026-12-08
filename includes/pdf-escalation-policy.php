@@ -128,6 +128,26 @@ function pdf_policy_stage(array $policy, int $number): ?array
     return $step && (int)$step['stage_no'] === $number ? $step : null;
 }
 
+/**
+ * Categories quarantined from automatic Stage-1 allocation due to placeholder entries ("-"),
+ * zero verified officer roster support, or unresolved inter-departmental domain conflict.
+ */
+function pdf_stage1_quarantined_reason(int $categoryId): ?string
+{
+    static $quarantined = [
+        39  => 'Placeholder "-" category in New Infrastructure - works',
+        76  => 'Placeholder "-" category in New Infrastructure - streetlight',
+        175 => 'Child Name Registration in Birth Certificate lacks verified Stage-1 mapping in Public Health',
+        230 => 'Poor Lighting misfiled under Public Health with zero verified officer mapping',
+        264 => 'Placeholder "-" category in Revenue with zero verified officer mapping',
+        319 => 'Placeholder "-" category in Public Health',
+        325 => 'New water supply connection (Dept 12) has unresolved Works AE/JE vs Water Supply AE ownership conflict',
+        326 => 'New Water Tank/ New Borewel/ New Boremotor (Dept 12) has unresolved Works AE/JE vs Water Supply AE ownership conflict',
+        329 => 'UGD-Others misfiled under Public Health with zero verified officer mapping',
+    ];
+    return $quarantined[$categoryId] ?? null;
+}
+
 /** Strict role guard to prevent an official stage being sent to a different rank. */
 function pdf_policy_role_matches(string $expectedRole, string $officerDesignation): bool
 {
@@ -150,27 +170,58 @@ function pdf_policy_role_matches(string $expectedRole, string $officerDesignatio
     if($role==='AEE' || $role==='AEE UGD') {
         return $has($actual,'AEE') || str_contains($actual,'ASSISTANT EXECUTIVE ENGINEER');
     }
-    // The PDF distinguishes AE(ELECTRICAL) from general AE/JE or other
-    // engineering specialities. Never treat a generic AE title as evidence
-    // of the Electrical appointment, even with a stage approval record.
+    // Strict specialization separation: never cross-match AE(ELECTRICAL), AE(UGD), AE(TP), and generic AE/JE.
     if ($role==='AE ELECTRICAL') {
         return ($has($actual,'AE')
             || (str_contains($actual,'ASSISTANT ENGINEER') && !str_contains($actual,'EXECUTIVE')))
             && $has($actual,'ELECTRICAL');
     }
-    if($role==='AE' || $role==='AE JE' || str_starts_with($role,'AE ')) {
+    if ($role==='AE UGD') {
+        return ($has($actual,'AE')
+            || (str_contains($actual,'ASSISTANT ENGINEER') && !str_contains($actual,'EXECUTIVE')))
+            && $has($actual,'UGD');
+    }
+    if ($role==='AE TP') {
+        return ($has($actual,'AE')
+            || (str_contains($actual,'ASSISTANT ENGINEER') && !str_contains($actual,'EXECUTIVE')))
+            && ($has($actual,'TP') || str_contains($actual,'TOWN PLAN'));
+    }
+    if($role==='AE' || $role==='AE JE') {
+        if ($has($actual,'AEE') || $has($actual,'ELECTRICAL') || $has($actual,'UGD')
+            || $has($actual,'TP') || str_contains($actual,'TOWN PLAN')
+            || str_contains($actual,'EXECUTIVE ENGINEER')) {
+            return false;
+        }
         return $has($actual,'AE') || $has($actual,'JE')
-            || (str_contains($actual,'ASSISTANT ENGINEER') && !str_contains($actual,'EXECUTIVE'))
+            || str_contains($actual,'ASSISTANT ENGINEER')
             || str_contains($actual,'JUNIOR ENGINEER');
     }
+    if ($role==='EE PLAN') {
+        return ($has($actual,'EE') || (str_contains($actual,'EXECUTIVE ENGINEER') && !str_contains($actual,'ASSISTANT')))
+            && str_contains($actual,'PLAN');
+    }
     if($role==='EE'||str_starts_with($role,'EE ')) {
+        if ($has($actual,'AEE') || str_contains($actual,'PLAN') || str_contains($actual,'ASSISTANT EXECUTIVE')) {
+            return false;
+        }
         return $has($actual,'EE') ||
             (str_contains($actual,'EXECUTIVE ENGINEER') && !str_contains($actual,'ASSISTANT'));
     }
     if($role==='CE') return $has($actual,'CE') || str_contains($actual,'CITY ENGINEER') || str_contains($actual,'CHIEF ENGINEER');
-    if($role==='AC' || $role==='ACR') {
-        return $actual==='AC' || $actual==='ACR' || $has($actual,'ACR') || $has($actual,'AC')
-            || str_contains($actual,'ASSISTANT COMMISSIONER');
+    if($role==='AC ACCOUNTS') {
+        return str_contains($actual,'AC ACCOUNTS');
+    }
+    if($role==='AC') {
+        if ($actual==='AC ACCOUNTS' || str_contains($actual,'ACCOUNTS') || $has($actual,'ACR') || $has($actual,'ACP')) {
+            return false;
+        }
+        return $actual==='AC' || $actual==='ASSISTANT COMMISSIONER';
+    }
+    if($role==='ACR') {
+        return $actual==='ACR' || $has($actual,'ACR');
+    }
+    if($role==='ACP') {
+        return $actual==='ACP' || $has($actual,'ACP');
     }
     if($role==='CHN') {
         return $actual==='CHN' || $actual==='CHO' || $actual==='SO'

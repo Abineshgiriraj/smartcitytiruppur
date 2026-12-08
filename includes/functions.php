@@ -352,13 +352,22 @@ function assign_complaint_to_intake(
     $counts=$history->fetch(PDO::FETCH_ASSOC);
     if((int)$counts['assignments']!==0 || (int)$counts['escalations']!==0)return null;
 
-    $candidates=department_intake_candidates($pdo,$departmentId,$categoryId,$wardId);
-    $selected=pdf_pick_least_loaded_officer($pdo,$candidates);
-    $route='Department intake fallback - specialist routing review required';
-    if(!$selected){
-        // Never invent an accountable employee or treat Officer #1 as intake.
-        $selected=configured_central_intake_officer($pdo);
-        $route='Central intake fallback - specialist routing review required';
+    $quarantineReason = function_exists('pdf_stage1_quarantined_reason')
+        ? pdf_stage1_quarantined_reason($categoryId)
+        : null;
+    if ($quarantineReason !== null) {
+        // Quarantined categories must NEVER bypass routing quarantine via general ward/department intake staff.
+        $selected = configured_central_intake_officer($pdo);
+        $route = 'Quarantined category (' . $quarantineReason . ') - manual administrative review required';
+    } else {
+        $candidates=department_intake_candidates($pdo,$departmentId,$categoryId,$wardId);
+        $selected=pdf_pick_least_loaded_officer($pdo,$candidates);
+        $route='Department intake fallback - specialist routing review required';
+        if(!$selected){
+            // Never invent an accountable employee or treat Officer #1 as intake.
+            $selected=configured_central_intake_officer($pdo);
+            $route='Central intake fallback - specialist routing review required';
+        }
     }
     if(!$selected)return null;
     $officerId=(int)$selected['id'];
@@ -434,6 +443,12 @@ function assign_officer_for_complaint(
         return null;
     }
 
+    $quarantineReason = pdf_stage1_quarantined_reason($categoryId);
+    if ($quarantineReason !== null) {
+        log_message("Initial allocation quarantined for complaint {$complaintId}: {$quarantineReason}");
+        return null;
+    }
+
     $officerId = null;
     $officerName = null;
     $customSlaDays = null;
@@ -445,7 +460,7 @@ function assign_officer_for_complaint(
             $allocStmt = $pdo->prepare(
                 'SELECT da.officer_id, da.escalation_days, o.officer_name
                  FROM department_allocations da
-                 LEFT JOIN officers o ON o.id = da.officer_id
+                 JOIN officers o ON o.id = da.officer_id AND o.is_active = 1
                  WHERE da.department_id = ?
                    AND da.category_id = ?
                    AND da.zone_id = ?
@@ -504,11 +519,13 @@ function assign_officer_for_complaint(
         return null;
     }
 
-    // The officer's actual designation must satisfy the exact PDF role.
+    // The officer's actual designation must satisfy the exact PDF role unless
+    // explicitly authorized by a verified department_allocations rule.
     $titleLookup=$pdo->prepare('SELECT designation FROM officers WHERE id=? LIMIT 1');
     $titleLookup->execute([$officerId]);
     $designation=$titleLookup->fetchColumn();
-    if($designation===false || !pdf_policy_role_matches((string)$firstStage['role_label'],(string)$designation)) {
+    $hasExactRule = has_verified_exact_allocation_rule($pdo, $departmentId, $categoryId, $wardId, 1, $officerId);
+    if($designation===false || (!$hasExactRule && !pdf_policy_role_matches((string)$firstStage['role_label'],(string)$designation))) {
         log_message("Initial officer role mismatch for complaint {$complaintId}; PDF requires " . $firstStage['role_label']);
         return null;
     }
@@ -520,20 +537,21 @@ function assign_officer_for_complaint(
     }
     $customSlaDays=(int)$firstStage['period_days'];
 
+    $assignedAt = date('Y-m-d H:i:s');
     // Ensure idempotent assignment row in complaint_assignments
     $pdo->prepare(
-        'UPDATE complaint_assignments SET is_current = 0, unassigned_at = NOW()
+        'UPDATE complaint_assignments SET is_current = 0, unassigned_at = ?
          WHERE complaint_id = ? AND is_current = 1'
-    )->execute([$complaintId]);
+    )->execute([$assignedAt, $complaintId]);
 
     $pdo->prepare(
         'INSERT INTO complaint_assignments
          (complaint_id, officer_id, assigned_by, assigned_at, is_current)
-         VALUES (?, ?, NULL, NOW(), 1)'
-    )->execute([$complaintId, $officerId]);
+         VALUES (?, ?, NULL, ?, 1)'
+    )->execute([$complaintId, $officerId, $assignedAt]);
 
     if ($customSlaDays !== null && $customSlaDays > 0) {
-        $dueDate = date('Y-m-d H:i:s', strtotime('+' . $customSlaDays . ' days'));
+        $dueDate = date('Y-m-d H:i:s', strtotime($assignedAt . ' +' . $customSlaDays . ' days'));
         $pdo->prepare(
             "UPDATE complaints SET assigned_officer_id = ?, status = 'Assigned', due_at = ? WHERE id = ?"
         )->execute([$officerId, $dueDate, $complaintId]);
