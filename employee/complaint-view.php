@@ -305,7 +305,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($officerId !== $currentOfficer) {
             if ($officerId > 0) {
                 $stage=complaint_last_stage($pdo,$complaintId);
-                $titleLookup = $pdo->prepare('SELECT designation FROM officers WHERE id=? AND is_active=1 LIMIT 1');
+                $titleLookup = $pdo->prepare('SELECT designation FROM officers WHERE id=? AND is_active=1 LIMIT 1 FOR UPDATE');
                 $titleLookup->execute([$officerId]);
                 $desig = $titleLookup->fetchColumn();
                 if ($desig === false || officer_stage_forbidden_title((string)$desig, $stage, $officerId)) {

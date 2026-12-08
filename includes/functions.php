@@ -318,6 +318,12 @@ function get_assigned_officer_for_complaint(int $complaintId): ?array
  * the PDF Stage 1 designation. A human must review and route specialist work.
  * The caller MUST own a transaction and the complaint row remains locked.
  */
+function lock_active_assignment_officer(PDO $pdo,int $officerId): bool {
+    if(!$pdo->inTransaction())throw new LogicException('Assignment requires a transaction.');
+    $q=$pdo->prepare('SELECT is_active FROM officers WHERE id=? FOR UPDATE');
+    $q->execute([$officerId]);return (int)$q->fetchColumn()===1;
+}
+
 function assign_complaint_to_intake(
     int $complaintId,int $departmentId,int $categoryId,int $wardId,?int $zoneId=null
 ): ?int {
@@ -363,6 +369,7 @@ function assign_complaint_to_intake(
     }
     if(!$selected)return null;
     $officerId=(int)$selected['id'];
+    if(!lock_active_assignment_officer($pdo,$officerId))return null;
     $pdo->prepare(
         'INSERT INTO complaint_assignments
          (complaint_id,officer_id,assigned_by,assigned_at,is_current)
@@ -529,6 +536,7 @@ function assign_officer_for_complaint(
     }
     $customSlaDays=(int)$firstStage['period_days'];
 
+    if(!lock_active_assignment_officer($pdo,(int)$officerId))return null;
     $assignedAt = date('Y-m-d H:i:s');
     // Ensure idempotent assignment row in complaint_assignments
     $pdo->prepare(

@@ -10,6 +10,7 @@ require_once __DIR__.'/includes/bootstrap.php';
 require_once __DIR__.'/includes/local-pdf-workflow-guard.php';
 require_once __DIR__.'/includes/officer-authority.php';
 require_once __DIR__.'/includes/pdf-escalation-policy.php';
+require_once __DIR__.'/includes/officer-handover-proof.php';
 if (realpath(__FILE__) === realpath((string)($_SERVER['SCRIPT_FILENAME'] ?? ''))) {
 $execute=false;$expected=null;$complaintId=null;
 foreach(array_slice($argv,1) as $arg){
@@ -100,8 +101,9 @@ function pdfEscalationDecision(PDO $pdo,array $c,DateTimeImmutable $now,bool $nu
     if($level<1||$level>(int)$policy['stage_count'])return $skip('STAGE_HISTORY_MISMATCH');
     $currentStep=pdf_policy_stage($policy,$level);
     if(!$currentStep)return $skip('CURRENT_PDF_STAGE_MISSING');
+    $handover=officer_handover_proof($pdo,$c,$level,$last?:null);
     if($last&&(int)$last['officer_id']!==$currentOfficer
-        && !pdfVerifiedOffzoneHistoryCorrection($pdo,$c,$last))
+        && !$handover && !pdfVerifiedOffzoneHistoryCorrection($pdo,$c,$last))
         return $skip('HISTORY_ASSIGNEE_MISMATCH');
     $currentPerson=$pdo->prepare('SELECT designation, officer_name FROM officers WHERE id=? AND is_active=1');
     $currentPerson->execute([$currentOfficer]);$personRow=$currentPerson->fetch(PDO::FETCH_ASSOC);
@@ -120,7 +122,7 @@ function pdfEscalationDecision(PDO $pdo,array $c,DateTimeImmutable $now,bool $nu
     if(count($assignments)!==1 || (int)$assignments[0]['officer_id']!==$currentOfficer)
         return $skip('CURRENT_ASSIGNMENT_HISTORY_INVALID');
     try {
-        $start=new DateTimeImmutable((string)($last?$last['escalated_at']:$assignments[0]['assigned_at']));
+        $start=new DateTimeImmutable((string)($handover?$handover['original_stage_started_at']:($last?$last['escalated_at']:$assignments[0]['assigned_at'])));
         $calculatedDue=$start->modify('+'.(int)$currentStep['period_days'].' days');
         if(empty($c['due_at']))return $skip('MISSING_STAGE_DEADLINE');
         $recordedDue=new DateTimeImmutable((string)$c['due_at']);
@@ -232,6 +234,7 @@ try {
             $now=new DateTimeImmutable('now');
             $decision=pdfEscalationDecision($pdo,$fresh,$now,$nullable);
             if(!$decision['ready']){$pdo->rollBack();echo '[SKIP] '.$fresh['reference_no'].' '.$decision['reason']."\n";continue;}
+            if(!lock_active_assignment_officer($pdo,(int)$decision['next_officer_id'])){$pdo->rollBack();continue;}
             $at=$now->format('Y-m-d H:i:s');
             $due=$now->modify('+'.$decision['next_period_days'].' days')->format('Y-m-d H:i:s');
             $pdo->prepare('UPDATE complaints SET assigned_officer_id=?,due_at=?,updated_at=? WHERE id=?')

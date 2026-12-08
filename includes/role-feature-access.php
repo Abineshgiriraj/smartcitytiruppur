@@ -43,6 +43,7 @@ function role_feature_catalog(): array
     $add('Reports','Officer Performance','legacy-report','Verified historical report','legacy-officer-report.php','complaints.view',$global,$intake);
     $add('Reports','Staff Activity & Performance','staff-performance','Staff activity and performance','staff-performance.php',null,['Super Admin']);
     $add('Administration','Officer Management','officers','Officer directory','officers.php','officers.view');
+    $add('Administration','Officer Management','officer-transfer','Officer & Complaint Transfer','officer-transfer.php','masters.view',$admin);
     $add('Administration','Officer Management','officer-master','Officer master','masters.php?section=officers','masters.view',$admin);
     $add('Administration','Officer Management','officer-mapping','Officer mapping','masters.php?section=mappings','masters.view',$admin);
     $add('Administration','Officer Management','mapping-details','Mapping details','user-mapping-details.php','masters.view',$admin);

@@ -90,6 +90,7 @@ function employee_navigation(array $user): array
     ]);
     $add('Administration','officers','Officer Management','bi-people',[
         ['officers.php','Officer directory','officers.view',[]],
+        ['officer-transfer.php','Officer & Complaint Transfer','masters.view',$admin],
         ['masters.php?section=officers','Officer master','masters.view',$admin],
         ['masters.php?section=mappings','Officer mapping','masters.view',$admin],
         ['user-mapping-details.php','Mapping details','masters.view',$admin],
