@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__ . '/../includes/bootstrap.php';
+require_once __DIR__ . '/../includes/complaint-submission-source.php';
 
 $user = require_permission('reports.view');
 $pageTitle = 'Complaint Reports';
@@ -59,10 +60,15 @@ if (!can_manage_all_complaints($user)) {
     }
 }
 
+// Source details are private intake metadata: restrict the extra export column
+// to the existing citywide administrators and Call Centre, not general report users.
+$exportSourceDetail=$export==='excel'&&in_array($user['role'],['Super Admin','Admin','Call Centre'],true);
+$sourceDetailSql=$exportSourceDetail&&complaint_submission_detail_column_ready(db())
+    ? 'c.submission_source_detail' : 'NULL';
 $displaySql = complaint_display_status_sql(db());
 $sql = "SELECT c.id, $displaySql AS display_status, c.reference_no, c.created_at, c.citizen_name, c.mobile_no,
                d.department_name, cc.category_name, z.zone_no, w.ward_no,
-               c.status, c.source, c.due_at, c.resolved_at, o.officer_name,
+               c.status, c.source, $sourceDetailSql AS submission_source_detail, c.due_at, c.resolved_at, o.officer_name,
                c.description_english
         FROM complaints c
         JOIN departments d ON d.id = c.department_id
@@ -82,7 +88,9 @@ if ($export === 'excel') {
     header('Content-Disposition: attachment; filename="complaint_report_' . date('Ymd_His') . '.xls"');
 
     echo '<table border="1"><tr>';
-    foreach (['Reference','Created Date','Citizen','Mobile','Department','Category','Zone','Ward','Status','Source','Due Date','Resolved Date','Officer','Complaint'] as $heading) {
+    $headings=['Reference','Created Date','Citizen','Mobile','Department','Category','Zone','Ward','Status','Source','Due Date','Resolved Date','Officer','Complaint'];
+    if($exportSourceDetail)array_splice($headings,10,0,['Submission source detail']);
+    foreach ($headings as $heading) {
         echo '<th>' . e($heading) . '</th>';
     }
     echo '</tr>';
@@ -106,6 +114,7 @@ if ($export === 'excel') {
             $row['description_english'],
         ];
 
+        if($exportSourceDetail)array_splice($values,10,0,[$row['submission_source_detail']]);
         foreach ($values as $value) {
             $safe = (string)$value;
             if (preg_match('/^[=+\-@]/', $safe)) {

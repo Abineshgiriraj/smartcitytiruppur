@@ -5,7 +5,7 @@ if (!in_array($publicUiLanguage, ['ta', 'hi', 'ml'], true)) {
     return;
 }
 $publicUiData = [];
-foreach (['public.json', 'public-ui-overlay.json'] as $catalogFile) {
+foreach (['public.json', 'public-ui-overlay.json', 'submission-source.json'] as $catalogFile) {
     $catalogPath = __DIR__ . '/../languages/' . $catalogFile;
     if (!is_readable($catalogPath)) continue;
     $catalog = json_decode(file_get_contents($catalogPath), true);

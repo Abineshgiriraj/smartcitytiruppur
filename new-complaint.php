@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__ . '/includes/bootstrap.php';
+require_once __DIR__ . '/includes/complaint-submission-source.php';
 
 $pageTitle = 'New Complaint';
 $activePage = 'complaints';
@@ -21,11 +22,8 @@ $requiresComplaintCaptcha = !(
 );
 
 // Only authenticated intake staff may specify a non-website source.
-$submissionSources = [
-    'Website', 'WhatsApp', 'Social Media', 'Newspaper', 'Call Centre',
-    'By Commissioner', 'By Post', 'Email', 'CM Cell Petition',
-    'Collector Office', 'By Mayor', 'Mobile App', 'Others',
-];
+$submissionSources = complaint_submission_sources();
+$submissionDetailFields = complaint_submission_detail_fields();
 $sourceUser = null;
 $canSelectSubmissionSource = false;
 if (!empty($_SESSION['user_id'])) {
@@ -39,6 +37,7 @@ if (!empty($_SESSION['user_id'])) {
     }
 }
 $submissionSource = 'Website';
+$submissionSourceDetail = null;
 
 // Keep every active original category available, but promote common categories.
 $preferredCategoryNames = [
@@ -115,22 +114,12 @@ try {
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     verify_csrf();
 
-    // Ignore any submitted source from citizens or unauthorized roles.
-    // Missing or blank values are optional and default to Website.
-    if ($canSelectSubmissionSource) {
-        $requestedSource = $_POST['submission_source'] ?? '';
-        if (!is_string($requestedSource)) {
-            $errors[] = 'Invalid submission source.';
-        } else {
-            $requestedSource = trim($requestedSource);
-            if ($requestedSource !== '') {
-                if (in_array($requestedSource, $submissionSources, true)) {
-                    $submissionSource = $requestedSource;
-                } else {
-                    $errors[] = 'Invalid submission source. Please select a listed option.';
-                }
-            }
-        }
+    try {
+        $sourceInput=complaint_submission_input($_POST,$canSelectSubmissionSource);
+        $submissionSource=$sourceInput['source'];
+        $submissionSourceDetail=$sourceInput['detail'];
+    } catch (InvalidArgumentException $exception) {
+        $errors[]=$exception->getMessage();
     }
 
     $name = trim($_POST['name'] ?? '');
@@ -323,6 +312,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             ]);
 
             $complaintId = (int)$pdo->lastInsertId();
+            // Keep public and detail-free registrations backward-compatible while
+            // requiring the additive migration for any supplied staff metadata.
+            if ($submissionSourceDetail !== null) {
+                if (!complaint_submission_detail_column_ready($pdo)) {
+                    throw new RuntimeException('Submission source detail storage is not installed. Apply the submission source migration before saving this detail.');
+                }
+                $pdo->prepare('UPDATE complaints SET submission_source_detail=? WHERE id=?')
+                    ->execute([$submissionSourceDetail,$complaintId]);
+            }
 
             // Detect legacy BEFORE INSERT triggers
             $insertCheck = $pdo->prepare(
@@ -421,6 +419,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $successReference = $reference;
             $old = [];
             $submissionSource = 'Website';
+            $submissionSourceDetail = null;
             audit_log(null, 'public_complaint_created', 'complaint', $complaintId, ['reference_no' => $reference]);
         } catch (Throwable $exception) {
             if ($pdo->inTransaction()) $pdo->rollBack();
@@ -554,11 +553,20 @@ include __DIR__ . '/includes/header.php';
                     <div class="col-md-6">
                         <label for="submission_source" class="form-label fw-semibold">Submission Source <span class="text-muted fw-normal">(Optional)</span></label>
                         <select class="form-select" id="submission_source" name="submission_source">
+                            <option value="">Select submission source (optional)</option>
                             <?php foreach ($submissionSources as $sourceOption): ?>
                                 <option value="<?php echo e($sourceOption); ?>" <?php echo $submissionSource === $sourceOption ? 'selected' : ''; ?>><?php echo e($sourceOption); ?></option>
                             <?php endforeach; ?>
                         </select>
                         <div class="small text-muted mt-1">Defaults to Website if no other source is selected.</div>
+                    </div>
+                    <?php $field=$submissionDetailFields[$submissionSource]??null; ?>
+                    <div class="col-md-6" id="submission-source-detail-panel" <?= $field?'':'hidden' ?>>
+                        <label for="submission_source_detail" class="form-label fw-semibold"><span id="submission-source-detail-label"><?=e($field['label']??'Submission source detail')?></span> <span class="text-muted fw-normal">(Optional)</span></label>
+                        <input class="form-control" type="text" id="submission_source_detail" name="submission_source_detail"
+                            maxlength="255" autocomplete="off" value="<?=e($submissionSourceDetail??'')?>"
+                            placeholder="<?=e($field['placeholder']??'')?>" <?= $field?'':'disabled' ?>>
+                        <div class="form-text">Enter the account or number used to submit the complaint, if known.</div>
                     </div>
                     <?php endif; ?>
                 </div>
@@ -846,6 +854,32 @@ include __DIR__ . '/includes/header.php';
     </div>
 </div>
 
+<?php if ($canSelectSubmissionSource): ?>
+<script>
+(function(){
+    const source=document.getElementById('submission_source');
+    const panel=document.getElementById('submission-source-detail-panel');
+    const input=document.getElementById('submission_source_detail');
+    const label=document.getElementById('submission-source-detail-label');
+    if(!source||!panel||!input||!label)return;
+    const fields=<?=json_encode($submissionDetailFields,JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT|JSON_THROW_ON_ERROR)?>;
+    let previous=source.value;
+    function sync(clear){
+        const field=fields[source.value];
+        if(clear&&source.value!==previous)input.value='';
+        previous=source.value;
+        panel.hidden=!field;
+        input.disabled=!field;
+        if(!field){input.value='';return;}
+        label.textContent=field.label;
+        input.placeholder=field.placeholder;
+    }
+    source.addEventListener('change',()=>sync(true));
+    source.form.addEventListener('reset',()=>setTimeout(()=>sync(true),0));
+    sync(false);
+})();
+</script>
+<?php endif; ?>
 <script>
 (function () {
     const primary = document.getElementById('complaint_category_id');

@@ -1,0 +1,32 @@
+{
+  "ta": {
+    "Submission Source": "சமர்ப்பிப்பு மூலம்",
+    "Submission source": "சமர்ப்பிப்பு மூலம்",
+    "Select submission source (optional)": "சமர்ப்பிப்பு மூலத்தைத் தேர்ந்தெடுக்கவும் (விருப்பம்)",
+    "Instagram Username / ID": "இன்ஸ்டாகிராம் பயனர் பெயர் / ஐடி",
+    "Facebook Username / Profile URL": "பேஸ்புக் பயனர் பெயர் / சுயவிவர இணைப்பு",
+    "Twitter Username / Handle": "ட்விட்டர் பயனர் பெயர்",
+    "WhatsApp Number": "வாட்ஸ்அப் எண்",
+    "Submission source detail": "சமர்ப்பிப்பு மூல விவரம்",
+    "Enter the account or number used to submit the complaint, if known.": "புகார் அளிக்கப் பயன்படுத்திய கணக்கு அல்லது எண் தெரிந்தால் உள்ளிடவும்.",
+    "e.g. @username": "எ.கா. @username",
+    "e.g. username or facebook.com/username": "எ.கா. username அல்லது facebook.com/username",
+    "e.g. +91 98765 XXXXX": "எ.கா. +91 98765 XXXXX",
+    "By Commissioner": "ஆணையர் மூலம்",
+    "By Post": "தபால் மூலம்",
+    "Call Centre": "அழைப்பு மையம்",
+    "CM Cell Petition": "முதல்வர் தனிப்பிரிவு மனு",
+    "Collector Office": "மாவட்ட ஆட்சியர் அலுவலகம்",
+    "Collectorate Paper News": "ஆட்சியர் அலுவலக செய்தித்தாள் செய்தி",
+    "Collectorate Whatsapp": "ஆட்சியர் அலுவலக வாட்ஸ்அப்",
+    "Email": "மின்னஞ்சல்",
+    "Facebook": "பேஸ்புக்",
+    "Honble Mayor": "மாண்புமிகு மேயர்",
+    "Instagram": "இன்ஸ்டாகிராம்",
+    "Mobile App": "கைபேசி செயலி",
+    "News Paper": "செய்தித்தாள்",
+    "Twitter": "ட்விட்டர்",
+    "Website": "இணையதளம்",
+    "Whatsapp": "வாட்ஸ்அப்"
+  }
+}

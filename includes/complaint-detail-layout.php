@@ -7,6 +7,7 @@ declare(strict_types=1);
  */
 $detailAudience = $detailAudience ?? 'public';
 $detailIsStaff = $detailAudience === 'staff';
+require_once __DIR__.'/complaint-submission-source.php';
 $detailStatus = complaint_display_status(db(),$complaint);
 $detailStatusClass = match ($detailStatus) {
     'Resolved','Closed' => 'scd-status-success',
@@ -217,7 +218,7 @@ $detailFileSize = static function ($bytes): string {
         <div class="scd-hero-meta">
           <span><i class="bi bi-calendar3" aria-hidden="true"></i><div><small>Registered date</small><strong><?= e($detailDate($complaint['created_at']??null,'d M Y')) ?></strong></div></span>
           <span><i class="bi bi-clock" aria-hidden="true"></i><div><small>Registered time</small><strong><?= e($detailDate($complaint['created_at']??null,'h:i A')) ?></strong></div></span>
-          <span><i class="bi bi-globe2" aria-hidden="true"></i><div><small>Submission source</small><strong><?= e($detailDash($complaint['source']??null)) ?></strong></div></span>
+          <?php if ($detailIsStaff): ?><span><i class="bi bi-globe2" aria-hidden="true"></i><div><small>Submission source</small><strong><?= e($detailDash($complaint['source']??null)) ?></strong></div></span><?php endif; ?>
           <span><i class="bi bi-geo-alt" aria-hidden="true"></i><div><small>Service area</small><strong><?= e($detailArea) ?></strong></div></span>
         </div>
       </div>
@@ -248,7 +249,11 @@ $detailFileSize = static function ($bytes): string {
           <div><dt>Full name</dt><dd><?php echo e($detailDash($complaint['citizen_name']??null)); ?></dd></div>
           <div><dt>Mobile number</dt><dd><?php echo e($detailPhone); ?></dd></div>
           <div><dt>Email address</dt><dd><?php echo e($detailEmail); ?></dd></div>
-          <div><dt>Submission source</dt><dd><?php echo e($detailDash($complaint['source']??null)); ?></dd></div>
+          <?php if ($detailIsStaff): ?>
+          <div><dt>Submission source</dt><dd><?=e($detailDash($complaint['source']??null))?></dd></div>
+          <?php if (trim((string)($complaint['submission_source_detail']??''))!==''): ?>
+          <div class="scd-detail-wide"><dt><?=e(complaint_submission_detail_label((string)($complaint['source']??'')))?></dt><dd translate="no" data-no-translate><?=e($complaint['submission_source_detail'])?></dd></div>
+          <?php endif; endif; ?>
           <div class="scd-detail-wide"><dt>Communication address</dt><dd><?php echo nl2br(e($detailAddress)); ?></dd></div>
         </dl>
       </section>

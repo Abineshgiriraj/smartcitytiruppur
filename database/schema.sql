@@ -194,6 +194,7 @@ CREATE TABLE `complaints` (
   `description_english` LONGTEXT NOT NULL,
   `status` VARCHAR(50) NOT NULL DEFAULT 'Registered',
   `source` VARCHAR(50) NOT NULL DEFAULT 'Website',
+  `submission_source_detail` VARCHAR(255) NULL DEFAULT NULL,
   `due_at` DATETIME DEFAULT NULL,
   `resolved_at` DATETIME DEFAULT NULL,
   `closed_at` DATETIME DEFAULT NULL,
