@@ -14,7 +14,12 @@ if(($_SERVER['REQUEST_METHOD']??'GET')==='POST'){
         if(!$ready)throw new RuntimeException('Install the handover migration first.');
         $action=(string)($_POST['action']??'');
         if($action==='preview'){
-            $input=handover_input($_POST);
+            unset($_SESSION['officer_handover_preview']);
+            $submitted=$_POST;
+            if(($submitted['method']??'')==='single'){
+                $submitted['targets']=[(int)($submitted['target_single']??0)];
+            }
+            $input=handover_input($submitted);
             if($input['disposition']==='disable'&&!can_access_permission($user,'users.manage'))role_feature_deny();
             $plan=handover_plan($pdo,$input);
             $token=bin2hex(random_bytes(24));
@@ -83,11 +88,38 @@ include __DIR__.'/../includes/employee-header.php';
 <?php foreach(['all'=>'All pending','selected'=>'Selected complaints','filtered'=>'Filter by department, category, zone or ward'] as $k=>$v):?><option value="<?=$k?>" <?=($input&&$input['scope']===$k?'selected':'')?>><?=e($v)?></option><?php endforeach;?></select></div>
 <div class="col-md-6"><label for="method" class="form-label">Transfer method</label><select id="method" name="method" class="form-select">
 <?php foreach(['single'=>'One replacement officer','multiple'=>'Multiple officers (balanced among selected)','automatic'=>'Automatic smart recommendations'] as $k=>$v):?><option value="<?=$k?>" <?=($input&&$input['method']===$k||!$input&&$k==='automatic'?'selected':'')?>><?=e($v)?></option><?php endforeach;?></select></div>
-<div class="col-12" id="target-box"><label for="targets" class="form-label">Replacement officer(s)</label>
-<select id="targets" name="targets[]" class="form-select" multiple size="6">
-<?php foreach($officers as $o):if((int)$o['id']===$source||!$o['is_active']||!$o['login_ready'])continue;?>
-<option value="<?=(int)$o['id']?>" <?=($input&&in_array((int)$o['id'],$input['targets'],true)?'selected':'')?>><?=e($o['officer_name'].' — '.$o['designation'].' (#'.$o['id'].') — '.$o['pending'].' pending')?></option><?php endforeach;?>
-</select><small class="text-muted">Use Ctrl / Command to choose multiple officers. Only active officers with an active personal officer login appear here.</small></div>
+<div class="col-12" id="target-box">
+<?php
+$replacementOptions=array_values(array_filter($officers,static fn(array $o):bool=>(int)$o['id']!==$source&&(int)$o['is_active']===1&&(int)$o['login_ready']===1));
+$selectedTargets=$input['targets']??[];
+$replacementLabel=static fn(array $o):string=>$o['officer_name'].' — '.$o['designation'].' (#'.$o['id'].') — '.$o['pending'].' pending';
+?>
+<div class="mb-2"><label for="target-search" class="form-label">Search replacement officers</label>
+<input type="search" id="target-search" class="form-control" placeholder="Type officer name, designation or ID" autocomplete="off">
+<small id="target-search-count" class="text-muted" aria-live="polite"><?=count($replacementOptions)?> available officers</small></div>
+<div id="target-single-box">
+<label for="target-single" class="form-label fw-semibold">Replacement officer</label>
+<select id="target-single" name="target_single" class="form-select" aria-describedby="target-single-help">
+<option value="">Select a replacement officer</option>
+<?php foreach($replacementOptions as $o):?><option value="<?=(int)$o['id']?>" <?=($input&&$input['method']==='single'&&in_array((int)$o['id'],$selectedTargets,true)?'selected':'')?>><?=e($replacementLabel($o))?></option><?php endforeach;?>
+</select>
+<small class="text-muted" id="target-single-help">Choose one officer from the dropdown.</small>
+<div id="target-single-current" class="small fw-semibold mt-2" aria-live="polite"></div>
+</div>
+<div id="target-multiple-box" hidden>
+<label class="form-label fw-semibold">Replacement officers</label>
+<div class="border rounded p-2" style="max-height:300px;overflow:auto" role="group" aria-label="Replacement officers">
+<?php foreach($replacementOptions as $o):$id=(int)$o['id'];?>
+<label class="d-flex gap-2 align-items-start py-2 px-2 border-bottom" data-target-option>
+<input class="form-check-input flex-shrink-0" type="checkbox" name="targets[]" value="<?=$id?>" <?=($input&&$input['method']==='multiple'&&in_array($id,$selectedTargets,true)?'checked':'')?>>
+<span><?=e($replacementLabel($o))?></span></label><?php endforeach;?>
+</div>
+<div class="small text-muted mt-2" id="target-multiple-count" aria-live="polite"></div>
+<small class="text-muted">Tick at least two officers. No Ctrl key required.</small>
+</div>
+<?php if(!$replacementOptions):?><div class="alert alert-warning mt-2 mb-0">No active officers with an active officer login are available.</div><?php endif;?>
+<small class="d-block text-muted mt-2">The preview checks whether each selected officer is authorized for the complaint's department, category, ward and escalation stage.</small>
+</div>
 <div class="col-12" id="filter-box"><div class="row g-2">
 <?php foreach(['department_id'=>['departments','department_name','Department'],'category_id'=>['complaint_categories','category_name','Category'],
 'zone_id'=>['zones','zone_no','Zone'],'ward_id'=>['wards','ward_no','Ward']] as $f=>$meta):
@@ -134,12 +166,52 @@ $values=handover_query($pdo,"SELECT id,{$meta[1]} AS label FROM {$meta[0]} WHERE
 (function(){
  const f=document.getElementById('handover-form'); if(!f)return;
  const reason=document.getElementById('reason'),disposition=document.getElementById('disposition'),scope=document.getElementById('scope'),method=document.getElementById('method');
- const sync=()=>{const depart=['Retirement','Resignation','Suspension'].includes(reason.value);if(depart)disposition.value='disable';
- if(disposition.value==='disable')scope.value='all';
- document.getElementById('target-box').hidden=method.value==='automatic';
- document.getElementById('filter-box').hidden=scope.value!=='filtered';
- document.getElementById('selection-box').hidden=scope.value!=='selected';};
- [reason,disposition,scope,method].forEach(e=>e.addEventListener('change',sync));sync();
+ const search=document.getElementById('target-search'), single=document.getElementById('target-single');
+ const singleBox=document.getElementById('target-single-box'),multiBox=document.getElementById('target-multiple-box');
+ const checkboxes=Array.from(multiBox.querySelectorAll('input[type=checkbox]'));
+ const options=Array.from(single.options).slice(1).map(o=>({value:o.value,label:o.textContent}));
+ const labels=Array.from(multiBox.querySelectorAll('[data-target-option]'));
+ const matches=(label,term)=>term.split(/\s+/).every(word=>label.toLowerCase().includes(word));
+ const updateSelection=()=>{
+   const selected=single.options[single.selectedIndex];
+   document.getElementById('target-single-current').textContent=single.value&&selected?'Selected: '+selected.textContent:'';
+   document.getElementById('target-multiple-count').textContent=checkboxes.filter(c=>c.checked).length+' officers selected';
+ };
+ const filter=()=>{
+   const term=search.value.trim().toLowerCase(), value=single.value;
+   let count=0;
+   single.replaceChildren(new Option('Select a replacement officer',''));
+   options.forEach(o=>{
+     const match=matches(o.label,term);
+     if(match)count++;
+     if(match||o.value===value)single.add(new Option(o.label,o.value,false,o.value===value));
+   });
+   labels.forEach(label=>{label.hidden=!matches(label.textContent,term)&&!label.querySelector('input').checked;
+     label.style.setProperty('display',label.hidden?'none':'flex','important');});
+   document.getElementById('target-search-count').textContent=count+' matching officers';
+   updateSelection();
+ };
+ const sync=()=>{
+   const depart=['Retirement','Resignation','Suspension'].includes(reason.value);if(depart)disposition.value='disable';
+   if(disposition.value==='disable')scope.value='all';
+   document.getElementById('target-box').hidden=method.value==='automatic';
+   singleBox.hidden=method.value!=='single';
+   multiBox.hidden=method.value!=='multiple';
+   single.disabled=method.value!=='single';single.required=method.value==='single';
+   checkboxes.forEach(c=>c.disabled=method.value!=='multiple');
+   document.getElementById('filter-box').hidden=scope.value!=='filtered';
+   document.getElementById('selection-box').hidden=scope.value!=='selected';
+   updateSelection();
+ };
+ [reason,disposition,scope,method].forEach(e=>e.addEventListener('change',sync));
+ search.addEventListener('input',filter);
+ single.addEventListener('change',updateSelection);
+ checkboxes.forEach(c=>c.addEventListener('change',filter));
+ f.addEventListener('submit',e=>{
+   if(method.value==='multiple'&&checkboxes.filter(c=>c.checked).length<2){e.preventDefault();alert('Select at least two replacement officers.');return;}
+   if(scope.value==='selected'&&!f.querySelector('input[name="ids[]"]:checked')){e.preventDefault();alert('Select at least one pending complaint from the list.');}
+ });
+ sync();
 })();
 </script>
 <?php include __DIR__.'/../includes/employee-footer.php';?>
