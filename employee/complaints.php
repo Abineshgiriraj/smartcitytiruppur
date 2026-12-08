@@ -32,7 +32,7 @@ if ($toDate !== '') {
     $params[] = $toDate;
 }
 if ($status !== '') {
-    $where[] = 'c.status = ?';
+    $where[] = complaint_display_status_sql(db()).' = ?';
     $params[] = $status;
 }
 if ($departmentId > 0) {
@@ -87,7 +87,8 @@ unset($paginationQuery['page']);
 $pageUrl = static function (int $number) use ($paginationQuery): string {
     return url('employee/complaints.php') . '?' . http_build_query(array_merge($paginationQuery, ['page' => $number]));
 };
-$sql = "SELECT c.id,c.reference_no,c.citizen_name,c.mobile_no,c.status,c.created_at,c.due_at,
+$displaySql=complaint_display_status_sql(db());
+$sql = "SELECT c.id,c.reference_no,c.citizen_name,c.mobile_no,c.status,$displaySql AS display_status,c.created_at,c.due_at,
                COALESCE(d.department_name,'Unmapped') AS department_name,
                COALESCE(cc.category_name,'Unmapped') AS category_name,
                z.zone_no,w.ward_no,o.officer_name,
@@ -133,7 +134,7 @@ include __DIR__ . '/../includes/employee-header.php';
     <form class="row g-3 align-items-end" method="get">
         <div class="col-md-2"><label class="form-label">From Date</label><input class="form-control" type="date" name="from_date" value="<?php echo e($fromDate); ?>"></div>
         <div class="col-md-2"><label class="form-label">To Date</label><input class="form-control" type="date" name="to_date" value="<?php echo e($toDate); ?>"></div>
-        <div class="col-md-2"><label class="form-label">Status</label><select class="form-select" name="status"><option value="">All</option><?php foreach (complaint_statuses() as $item): ?><option <?php echo $status === $item ? 'selected' : ''; ?>><?php echo e($item); ?></option><?php endforeach; ?></select></div>
+        <div class="col-md-2"><label class="form-label">Status</label><select class="form-select" name="status"><option value="">All</option><?php foreach (complaint_display_statuses() as $item): ?><option <?php echo $status === $item ? 'selected' : ''; ?>><?php echo e($item); ?></option><?php endforeach; ?></select></div>
         <div class="col-md-2"><label class="form-label">Department</label><select class="form-select" name="department_id"><option value="">All</option><?php foreach ($departments as $item): ?><option value="<?php echo (int)$item['id']; ?>" <?php echo $departmentId === (int)$item['id'] ? 'selected' : ''; ?>><?php echo e($item['department_name']); ?></option><?php endforeach; ?></select></div>
         <div class="col-md-1"><label class="form-label">Zone</label><select class="form-select" name="zone_id"><option value="">All</option><?php foreach ($zones as $item): ?><option value="<?php echo (int)$item['id']; ?>" <?php echo $zoneId === (int)$item['id'] ? 'selected' : ''; ?>><?php echo e($item['zone_no']); ?></option><?php endforeach; ?></select></div>
         <div class="col-md-1"><label class="form-label">Ward</label><select class="form-select" name="ward_id"><option value="">All</option><?php foreach ($wards as $item): ?><option value="<?php echo (int)$item['id']; ?>" <?php echo $wardId === (int)$item['id'] ? 'selected' : ''; ?>><?php echo e($item['ward_no']); ?></option><?php endforeach; ?></select></div>
@@ -177,7 +178,7 @@ include __DIR__ . '/../includes/employee-header.php';
                             </div>
                           <?php endif; ?>
                         </td>
-                        <td><span class="badge text-bg-<?php echo e(status_badge_class($row['status'])); ?>"><?php echo e($row['status']); ?></span></td>
+                        <td><span class="badge text-bg-<?php echo e(status_badge_class($row['display_status'])); ?>"><?php echo e($row['display_status']); ?></span></td>
                         <td><?php echo e($row['due_at'] ? date('d-m-Y', strtotime($row['due_at'])) : '-'); ?></td>
                         <td><a class="btn btn-sm btn-outline-primary" href="<?php echo e(url('employee/complaint-view.php?id=' . (int)$row['id'])); ?>">Open</a></td>
                     </tr>

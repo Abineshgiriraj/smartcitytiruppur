@@ -41,13 +41,12 @@ if ($showPrevious) {
     }
 }
 
-// Status filtering
+// Status filtering; keep assignment scopes and deadline checks unchanged.
+$displaySql=complaint_officer_display_status_sql(db());
 if ($currentStatus === 'Overdue') {
-    $conditions[] = 'c.status IN ("Assigned", "Acknowledged", "In Progress", "Reopened") AND c.due_at IS NOT NULL AND c.due_at < NOW()';
-} elseif ($currentStatus === 'Assigned') {
-    $conditions[] = 'c.status IN ("Assigned", "Acknowledged")';
-} elseif ($currentStatus !== '' && in_array($currentStatus, ['Acknowledged', 'In Progress', 'Resolved', 'Closed', 'Reopened'], true)) {
-    $conditions[] = 'c.status = ?';
+    $conditions[] = "c.status NOT IN ('Resolved','Closed','Rejected') AND c.due_at IS NOT NULL AND c.due_at < NOW()";
+} elseif (in_array($currentStatus,complaint_display_statuses(),true)) {
+    $conditions[] = $displaySql.' = ?';
     $params[] = $currentStatus;
 }
 
@@ -74,26 +73,20 @@ if ($toDate !== '') {
 $whereClause = implode(' AND ', $conditions);
 
 // 1. Total counts for tabs
-$countsStmt = db()->prepare('
-    SELECT 
-        COUNT(*) as total_count,
-        SUM(CASE WHEN status IN ("Assigned", "Acknowledged") THEN 1 ELSE 0 END) as assigned_count,
-        SUM(CASE WHEN status = "In Progress" THEN 1 ELSE 0 END) as progress_count,
-        SUM(CASE WHEN status = "Resolved" THEN 1 ELSE 0 END) as resolved_count,
-        SUM(CASE WHEN status = "Closed" THEN 1 ELSE 0 END) as closed_count,
-        SUM(CASE WHEN status = "Reopened" THEN 1 ELSE 0 END) as reopened_count,
-        SUM(CASE WHEN status IN ("Assigned", "Acknowledged", "In Progress", "Reopened") AND due_at IS NOT NULL AND due_at < NOW() THEN 1 ELSE 0 END) as overdue_count,
-        SUM(CASE WHEN EXISTS (
-            SELECT 1 FROM complaint_escalations ce
-            WHERE ce.complaint_id=c.id AND ce.officer_id=c.assigned_officer_id AND ce.level_no>1
-        ) THEN 1 ELSE 0 END) AS transferred_to_me_count
-    FROM complaints c
-    WHERE c.assigned_officer_id = ? AND c.is_deleted = 0
-');
+$displaySql=complaint_officer_display_status_sql(db());
+$countsStmt = db()->prepare("
+    SELECT COUNT(*) AS total_count,
+      SUM($displaySql='Registered') AS registered_count,
+      SUM($displaySql='Pending') AS pending_count,
+      SUM($displaySql='Closed') AS closed_count,
+      SUM($displaySql='Rejected') AS rejected_count,
+      SUM($displaySql='Reopened') AS reopened_count,
+      SUM(c.status NOT IN ('Resolved','Closed','Rejected') AND c.due_at IS NOT NULL AND c.due_at < NOW()) AS overdue_count, SUM(EXISTS (SELECT 1 FROM complaint_escalations ce WHERE ce.complaint_id=c.id AND ce.officer_id=c.assigned_officer_id AND ce.level_no>1)) AS transferred_to_me_count
+    FROM complaints c WHERE c.assigned_officer_id=? AND c.is_deleted=0
+");
 $countsStmt->execute([$officerId]);
 $tabCounts = $countsStmt->fetch() ?: [
-    'total_count' => 0, 'assigned_count' => 0, 'progress_count' => 0,
-    'resolved_count' => 0, 'closed_count' => 0, 'reopened_count' => 0, 'overdue_count' => 0
+    'total_count'=>0,'registered_count'=>0,'pending_count'=>0,'closed_count'=>0,'rejected_count'=>0,'reopened_count'=>0,'overdue_count'=>0
 ];
 // Previous assignments count separately; historical complaints never inflate
 // current-owner workload totals.
@@ -117,7 +110,7 @@ $totalPages = max(1, (int)ceil($totalRecords / $perPage));
 
 // 3. Fetch records
 $dataSql = "
-    SELECT c.*, d.department_name, cc.category_name, cc.sla_days, z.zone_no, w.ward_no, s.street_name,
+    SELECT c.*, $displaySql AS display_status, d.department_name, cc.category_name, cc.sla_days, z.zone_no, w.ward_no, s.street_name,
       owner.officer_name AS current_owner_name,
       (SELECT prevOfficer.officer_name FROM complaint_assignments prev
        JOIN officers prevOfficer ON prevOfficer.id=prev.officer_id
@@ -135,8 +128,8 @@ $dataSql = "
     WHERE {$whereClause}
     ORDER BY 
         CASE WHEN c.status = 'Reopened' THEN 0 
-             WHEN c.status IN ('Assigned', 'Acknowledged', 'In Progress') AND c.due_at IS NOT NULL AND c.due_at < NOW() THEN 1
-             WHEN c.status IN ('Assigned', 'Acknowledged', 'In Progress') THEN 2
+             WHEN c.status IN ('Registered', 'Assigned', 'Acknowledged', 'In Progress') AND c.due_at IS NOT NULL AND c.due_at < NOW() THEN 1
+             WHEN c.status IN ('Registered', 'Assigned', 'Acknowledged', 'In Progress') THEN 2
              ELSE 3 END ASC,
         c.created_at DESC
     LIMIT {$perPage} OFFSET {$offset}
@@ -172,36 +165,13 @@ include __DIR__ . '/../includes/employee-header.php';
                     All <span class="badge bg-secondary ms-1"><?php echo (int)$tabCounts['total_count']; ?></span>
                 </a>
             </li>
+            <?php foreach (['Registered'=>'registered_count','Pending'=>'pending_count','Closed'=>'closed_count','Rejected'=>'rejected_count','Reopened'=>'reopened_count'] as $label=>$countKey): ?>
             <li class="nav-item">
-                <a class="nav-link <?php echo $currentStatus === 'Assigned' ? 'active' : ''; ?> px-3 py-2 fw-semibold" 
-                   href="<?php echo e(url('employee/my-complaints.php?status=Assigned' . ($searchQuery ? '&q=' . urlencode($searchQuery) : ''))); ?>">
-                    Pending <span class="badge bg-warning text-dark ms-1"><?php echo (int)$tabCounts['assigned_count']; ?></span>
+                <a class="nav-link <?= $currentStatus===$label?'active':'' ?> px-3 py-2 fw-semibold" href="<?= e(url('employee/my-complaints.php?status='.urlencode($label).($searchQuery?'&q='.urlencode($searchQuery):''))) ?>">
+                  <?= e($label) ?> <span class="badge text-bg-<?= e(status_badge_class($label)) ?> ms-1"><?= (int)($tabCounts[$countKey]??0) ?></span>
                 </a>
             </li>
-            <li class="nav-item">
-                <a class="nav-link <?php echo $currentStatus === 'In Progress' ? 'active' : ''; ?> px-3 py-2 fw-semibold" 
-                   href="<?php echo e(url('employee/my-complaints.php?status=In Progress' . ($searchQuery ? '&q=' . urlencode($searchQuery) : ''))); ?>">
-                    In Progress <span class="badge bg-info text-dark ms-1"><?php echo (int)$tabCounts['progress_count']; ?></span>
-                </a>
-            </li>
-            <li class="nav-item">
-                <a class="nav-link <?php echo $currentStatus === 'Resolved' ? 'active' : ''; ?> px-3 py-2 fw-semibold" 
-                   href="<?php echo e(url('employee/my-complaints.php?status=Resolved' . ($searchQuery ? '&q=' . urlencode($searchQuery) : ''))); ?>">
-                    Resolved <span class="badge bg-success ms-1"><?php echo (int)$tabCounts['resolved_count']; ?></span>
-                </a>
-            </li>
-            <li class="nav-item">
-                <a class="nav-link <?php echo $currentStatus === 'Closed' ? 'active' : ''; ?> px-3 py-2 fw-semibold" 
-                   href="<?php echo e(url('employee/my-complaints.php?status=Closed' . ($searchQuery ? '&q=' . urlencode($searchQuery) : ''))); ?>">
-                    Closed <span class="badge bg-dark ms-1"><?php echo (int)$tabCounts['closed_count']; ?></span>
-                </a>
-            </li>
-            <li class="nav-item">
-                <a class="nav-link <?php echo $currentStatus === 'Reopened' ? 'active bg-danger' : 'text-danger'; ?> px-3 py-2 fw-semibold" 
-                   href="<?php echo e(url('employee/my-complaints.php?status=Reopened' . ($searchQuery ? '&q=' . urlencode($searchQuery) : ''))); ?>">
-                    Reopened <span class="badge bg-danger ms-1"><?php echo (int)$tabCounts['reopened_count']; ?></span>
-                </a>
-            </li>
+            <?php endforeach; ?>
             <li class="nav-item">
                 <a class="nav-link <?php echo $showIncoming ? 'active' : ''; ?> px-3 py-2 fw-semibold" href="<?php echo e(url('employee/my-complaints.php?status=TransferredToMe')); ?>">
                     <i class="bi bi-arrow-left-right me-1"></i>Transferred to Me
@@ -285,23 +255,21 @@ include __DIR__ . '/../includes/employee-header.php';
                             $dueText = '-';
                             if ($c['due_at']) {
                                 $dueTime = strtotime($c['due_at']);
-                                $isOverdue = time() > $dueTime && in_array($c['status'], ['Assigned', 'Acknowledged', 'In Progress', 'Reopened'], true);
+                                $isOverdue = time() > $dueTime && in_array($c['status'], ['Registered', 'Assigned', 'Acknowledged', 'In Progress', 'Reopened'], true);
                                 $diffHours = round(($dueTime - time()) / 3600);
                                 if ($isOverdue) {
                                     $dueText = '<span class="badge bg-danger"><i class="bi bi-clock-history me-1"></i>Overdue (' . abs($diffHours) . 'h ago)</span>';
-                                } elseif (in_array($c['status'], ['Assigned', 'In Progress', 'Reopened'], true)) {
+                                } elseif (in_array($c['status'], ['Registered', 'Assigned', 'Acknowledged', 'In Progress', 'Reopened'], true)) {
                                     $dueText = '<span class="badge bg-warning text-dark"><i class="bi bi-hourglass-split me-1"></i>' . max(1, $diffHours) . 'h remaining</span>';
                                 } else {
                                     $dueText = '<span class="badge bg-secondary">' . date('d-M-Y', $dueTime) . '</span>';
                                 }
                             }
-                            $statusBadgeClass = match($c['status']) {
-                                'Assigned' => 'bg-warning text-dark',
-                                 'Acknowledged' => 'bg-primary text-white',
-                                'In Progress' => 'bg-info text-dark',
-                                'Reopened' => 'bg-danger',
-                                'Resolved' => 'bg-success',
-                                'Closed' => 'bg-secondary',
+                            $officerDisplayStatus = complaint_officer_display_status(db(),$c);
+                            $statusBadgeClass = match($officerDisplayStatus) {
+                                'Pending' => 'bg-warning text-dark',
+                                'Reopened', 'Rejected' => 'bg-danger',
+                                'Closed' => 'bg-success',
                                 default => 'bg-secondary'
                             };
                         ?>
@@ -340,7 +308,7 @@ include __DIR__ . '/../includes/employee-header.php';
                                 <?php endif; ?>
                             </td>
                             <td>
-                                <span class="badge <?php echo $statusBadgeClass; ?> px-2 py-1"><?php echo e($c['status']); ?></span>
+                                <span class="badge <?php echo $statusBadgeClass; ?> px-2 py-1"><?php echo e($officerDisplayStatus); ?></span>
                             </td>
                             <td>
                                 <?php if($showPrevious): ?>

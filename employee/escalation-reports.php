@@ -10,8 +10,7 @@ require_once __DIR__ . '/../includes/bootstrap.php';
 require_once __DIR__ . '/../includes/officer-authority.php';
 require_once __DIR__ . '/../includes/escalation-report-checks.php';
 
-$user = require_roles(['Super Admin', 'Admin', 'Commissioner', 'Department Head']);
-require_permission('escalation.view');
+$user = require_permission('escalation.view');
 $pageTitle = 'Escalation Reports';
 $pdo = db();
 $departmentScope = $user['role'] === 'Department Head' ? (int)($user['department_id'] ?? 0) : null;

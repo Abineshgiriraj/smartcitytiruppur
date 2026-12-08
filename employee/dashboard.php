@@ -36,9 +36,13 @@ $condition = implode(' AND ', $where);
 $openStates = "('Registered','Assigned','Acknowledged','In Progress','Reopened')";
 $closedStates = "('Resolved','Closed','Rejected')";
 
+$displaySql=complaint_display_status_sql(db());
 $summaryStmt = db()->prepare(
     "SELECT COUNT(*) AS total,
-            COALESCE(SUM(c.status IN $openStates),0) AS pending,
+            COALESCE(SUM($displaySql='Pending'),0) AS pending,
+            COALESCE(SUM($displaySql='Registered'),0) AS registered,
+            COALESCE(SUM($displaySql='Rejected'),0) AS rejected,
+            COALESCE(SUM($displaySql='Reopened'),0) AS reopened,
             COALESCE(SUM(c.status IN ('Resolved','Closed')),0) AS resolved,
             COALESCE(SUM(c.status NOT IN $closedStates AND c.due_at < NOW()),0) AS overdue,
             COALESCE(SUM(c.status NOT IN $closedStates AND c.assigned_officer_id IS NULL),0) AS unassigned,
@@ -103,7 +107,10 @@ include __DIR__ . '/../includes/employee-header.php';
   <?php foreach ([
     ['Total Complaints','total','bi-collection',''],
     ['Pending','pending','bi-hourglass-split','warning'],
-    ['Resolved','resolved','bi-check2-circle','success'],
+    ['Closed','resolved','bi-check2-circle','success'],
+    ['Registered','registered','bi-inbox','info'],
+    ['Rejected','rejected','bi-x-circle','danger'],
+    ['Reopened','reopened','bi-arrow-repeat','info'],
     ['SLA Overdue','overdue','bi-exclamation-triangle','danger'],
   ] as [$label,$key,$icon,$theme]): ?>
     <div class="col-sm-6 col-xl-3">
@@ -199,7 +206,7 @@ include __DIR__ . '/../includes/employee-header.php';
             <td><?php echo e($row['citizen_name']); ?></td>
             <td><?php echo e($row['department_name']); ?></td>
             <td><?php echo e($row['officer_name'] ?: 'Unassigned'); ?></td>
-            <td><span class="badge text-bg-<?php echo e(status_badge_class($row['status'])); ?>"><?php echo e($row['status']); ?></span></td>
+            <td><span class="badge text-bg-<?php echo e(status_badge_class(complaint_display_status(db(),$row))); ?>"><?php echo e(complaint_display_status(db(),$row)); ?></span></td>
             <td class="text-muted"><?php echo e(date('d M Y',strtotime($row['created_at']))); ?></td>
             <td><a class="btn btn-sm btn-outline-primary" href="<?php echo e(url('employee/complaint-view.php?id=' . (int)$row['id'])); ?>">Open</a></td>
           </tr>

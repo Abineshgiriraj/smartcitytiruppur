@@ -1,176 +1,105 @@
 <?php
 declare(strict_types=1);
-require_once __DIR__ . '/../includes/bootstrap.php';
-
-$user = require_roles(['Super Admin', 'Admin']);
+require_once __DIR__.'/../includes/bootstrap.php';
+$user=require_roles(['Super Admin','Admin']);
 require_permission('roles.view');
-$pageTitle = 'Role Page Mapper';
-$roles = known_user_roles();
-$catalog = permission_catalog();
-$selectedRole = (string)($_GET['role'] ?? 'Department Head');
-if (!in_array($selectedRole, $roles, true)) $selectedRole = 'Department Head';
-$canEdit = can_access_permission($user, 'roles.manage') && $user['role'] === 'Super Admin';
-
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    require_permission('roles.manage');
-    verify_csrf();
-    $formRole = (string)($_POST['role'] ?? '');
-    $action = (string)($_POST['action'] ?? 'save');
-    if (!in_array($formRole, $roles, true) || $formRole === 'Super Admin') {
-        http_response_code(400);
-        exit('Invalid target role.');
-    }
-    if (!in_array($action, ['save', 'reset'], true)) {
-        http_response_code(400);
-        exit('Invalid action.');
-    }
-    try {
-        $pdo = db();
+$pageTitle='Role & Page Access Management';
+$roles=known_user_roles();$catalog=role_feature_catalog();
+$selectedRole=is_string($_GET['role']??null)?$_GET['role']:'Call Centre';
+if(!in_array($selectedRole,$roles,true))$selectedRole='Call Centre';
+$state=role_feature_state();$invalid=!empty($state['invalid']);
+$canEdit=$user['role']==='Super Admin'&&$selectedRole!=='Super Admin'&&!$invalid;
+if($_SERVER['REQUEST_METHOD']==='POST'){
+    require_roles(['Super Admin']);verify_csrf();
+    $target=is_string($_POST['role']??null)?$_POST['role']:'';
+    $action=$_POST['action']??'save';
+    if(!in_array($target,$roles,true)||$target==='Super Admin'||!in_array($action,['save','reset'],true)){http_response_code(400);exit('Invalid role or action.');}
+    $pdo=db();
+    try{
         $pdo->beginTransaction();
-        $stmt = $pdo->prepare('SELECT setting_value FROM system_settings WHERE setting_key=? FOR UPDATE');
-        $stmt->execute(['role_page_permissions_v1']);
-        $raw = $stmt->fetchColumn();
-        $data = ['version' => 1, 'roles' => []];
-        if ($raw !== false) {
-            $existing = json_decode((string)$raw, true);
-            if (!is_array($existing) || ($existing['version'] ?? null) !== 1
-                || !isset($existing['roles']) || !is_array($existing['roles'])) {
-                throw new RuntimeException('Existing permission settings are invalid. Nothing was saved.');
+        $seed=json_encode(['version'=>2,'roles'=>new stdClass()],JSON_THROW_ON_ERROR);
+        $pdo->prepare('INSERT INTO system_settings(setting_key,setting_value,updated_at) VALUES(?,?,NOW()) ON DUPLICATE KEY UPDATE setting_key=setting_key')->execute(['role_page_features_v2',$seed]);
+        $q=$pdo->prepare('SELECT setting_value FROM system_settings WHERE setting_key=? FOR UPDATE');
+        $q->execute(['role_page_features_v2']);$data=json_decode((string)$q->fetchColumn(),true,512,JSON_THROW_ON_ERROR);
+        if(($data['version']??null)!==2||!is_array($data['roles']??null))throw new RuntimeException('Existing feature configuration is invalid.');
+        foreach($data['roles'] as $rules){if(!is_array($rules))throw new RuntimeException('Invalid saved role');foreach($rules as $value)if(!is_bool($value))throw new RuntimeException('Invalid saved permission');}
+        $previous=$data['roles'][$target]??[];
+        if($action==='reset'){unset($data['roles'][$target]);}
+        else{
+            $posted=$_POST['features']??null;
+            if(!is_array($posted))throw new RuntimeException('Invalid permission request.');
+            $next=[];
+            foreach($catalog as $key=>$entry){
+                if(!role_feature_grantable($target,$key))continue;
+                if(!isset($posted[$key])||!in_array($posted[$key],['allow','deny'],true))throw new RuntimeException('Incomplete feature selection.');
+                $next[$key]=$posted[$key]==='allow';
             }
-            $data = $existing;
+            $data['roles'][$target]=$next;
         }
-
-        if ($action === 'reset') {
-            unset($data['roles'][$formRole]);
-        } else {
-            $posted = $_POST['access'] ?? [];
-            if (!is_array($posted)) throw new RuntimeException('Invalid permission input.');
-            $grants = [];
-            foreach ($catalog as $permission => $label) {
-                $key = str_replace('.', '__', $permission);
-                // Never grant a permission beyond the existing PHP role authorization.
-                $grants[$permission] = baseline_permission($formRole, $permission)
-                    && array_key_exists($key, $posted)
-                    && (string)$posted[$key] === '1';
-            }
-            $data['roles'][$formRole] = $grants;
-        }
-
-        if (!$data['roles']) {
-            $delete = $pdo->prepare('DELETE FROM system_settings WHERE setting_key=?');
-            $delete->execute(['role_page_permissions_v1']);
-        } else {
-            $json = json_encode($data, JSON_THROW_ON_ERROR);
-            $save = $pdo->prepare(
-                'INSERT INTO system_settings (setting_key,setting_value,updated_at)
-                 VALUES (?, ?, NOW())
-                 ON DUPLICATE KEY UPDATE setting_value=VALUES(setting_value),updated_at=NOW()'
-            );
-            $save->execute(['role_page_permissions_v1', $json]);
-        }
-        $pdo->commit();
-        audit_log((int)$user['id'], 'role_page_permissions_' . $action, 'role', null, [
-            'target_role' => $formRole,
-            'action' => $action,
+        $after=$data['roles'][$target]??[];
+        $pdo->prepare('UPDATE system_settings SET setting_value=?,updated_at=NOW() WHERE setting_key=?')->execute([json_encode($data,JSON_THROW_ON_ERROR),'role_page_features_v2']);
+        $pdo->prepare('INSERT INTO audit_logs(user_id,action,entity_type,entity_id,details_json,ip_address,user_agent) VALUES(?,?,?,NULL,?,?,?)')->execute([
+            (int)$user['id'],'role_features_'.$action,'role',json_encode(['target_role'=>$target,'previous'=>$previous,'after'=>$after],JSON_THROW_ON_ERROR),$_SERVER['REMOTE_ADDR']??null,substr($_SERVER['HTTP_USER_AGENT']??'',0,500)
         ]);
-        flash('success', $action === 'reset' ? 'Role restored to baseline permissions.' : 'Role restrictions saved.');
-    } catch (Throwable $error) {
-        if (isset($pdo) && $pdo->inTransaction()) $pdo->rollBack();
-        flash('danger', APP_ENV === 'local' ? $error->getMessage() : 'Unable to save permissions.');
-    }
-    redirect('employee/page-permissions.php?role=' . rawurlencode($formRole));
+        $pdo->commit();flash('success',$action==='reset'?'Role restored to inherited permissions.':'Role permissions saved.');
+    }catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();log_message('Feature save: '.$e->getMessage());flash('danger',APP_ENV==='local'?$e->getMessage():'Unable to save feature permissions.');}
+    redirect('employee/page-permissions.php?role='.rawurlencode($target));
 }
-
-$matrix = permission_matrix_state();
-$invalidMatrix = $matrix !== null && !empty($matrix['invalid']);
-$configured = !$invalidMatrix && $matrix !== null && array_key_exists($selectedRole, $matrix['roles']);
-$rule = $configured ? $matrix['roles'][$selectedRole] : [];
-include __DIR__ . '/../includes/employee-header.php';
+$target=['role'=>$selectedRole];$groups=[];$allowed=0;$total=0;
+foreach($catalog as $key=>$entry){
+    // Show staff menus for every role; show personal officer pages only for the officer portal.
+    if($entry['group']==='My Workspace'&&!in_array($selectedRole,['Field Officer','Officer'],true))continue;
+    $groups[$entry['group']][$entry['menu']][$key]=$entry;
+    if(role_feature_allowed($target,$key))$allowed++;
+    $total++;
+}
+$history=[];
+if($user['role']==='Super Admin'){
+    $history=db()->query("SELECT a.created_at,a.action,a.details_json,u.full_name FROM audit_logs a LEFT JOIN users u ON u.id=a.user_id WHERE a.action IN ('role_features_save','role_features_reset') ORDER BY a.id DESC LIMIT 20")->fetchAll(PDO::FETCH_ASSOC);
+}
+include __DIR__.'/../includes/employee-header.php';
 ?>
-<div class="admin-heading">
-  <div>
-    <span class="admin-eyebrow">ICTS Administration / Access Controls</span>
-    <h1 class="fw-bold mb-1">Role Page Mapper</h1>
-    <p>Review page access for every role. Only Super Admin can apply additional restrictions.</p>
-  </div>
-  <a class="btn btn-outline-secondary" href="<?php echo e(url('employee/master-control.php?tab=roles')); ?>">
-    <i class="bi bi-arrow-left me-1"></i> Master Overview
-  </a>
+<style>
+.rp-hero{background:linear-gradient(120deg,#103653,#17637e);border-radius:16px;color:#fff;padding:1.5rem}
+.rp-group{border:1px solid #dce8f0;border-radius:12px;overflow:hidden;background:#fff}
+.rp-group-title{background:#eaf3f8;padding:.85rem 1rem;color:#103653;font-weight:750}
+.rp-menu{border-bottom:1px solid #e7edf2;padding:.85rem 1rem}
+.rp-menu:last-child{border:0}.rp-menu summary{cursor:pointer;list-style:none}.rp-menu summary::-webkit-details-marker{display:none}
+.rp-row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:.65rem 0;border-top:1px solid #eef2f6}
+.rp-preview{background:#103653;color:white;border-radius:12px;padding:1rem;position:sticky;top:1rem}
+.rp-preview h6{font-size:.7rem;text-transform:uppercase;color:#b1d0e4;margin:1rem 0 .4rem}.rp-preview-menu{padding:.4rem .3rem;font-size:.85rem}
+.rp-count{font-size:1.6rem;font-weight:750;color:#103653}.rp-row select{width:115px;flex-shrink:0}
+</style>
+<div class="rp-hero mb-4"><div class="small text-white-50">ADMINISTRATION / ACCESS CONTROL</div><h1 class="h3 fw-bold mb-1">Role &amp; Page Access Management</h1><p class="mb-0 text-white-50">Manage navigation and feature permissions for employee roles.</p></div>
+<div class="alert alert-info small">Super Admin can grant and revoke reviewed features. Protected actions and existing data scope remain enforced. Staff Activity &amp; Performance and Super Admin recovery access are exclusive. Public citizen registration remains available.</div>
+<?php if($invalid):?><div class="alert alert-danger">Feature settings are invalid. Changes are blocked for safety.</div><?php endif;?>
+<div class="card content-card p-3 mb-3"><form method="get" class="row g-2 align-items-end"><div class="col-md-6"><label for="rp-role" class="form-label fw-semibold">Select user role</label><select id="rp-role" name="role" class="form-select" onchange="this.form.submit()"><?php foreach($roles as $r):?><option <?=$r===$selectedRole?'selected':''?>><?=e($r)?></option><?php endforeach;?></select></div><div class="col-auto"><button class="btn btn-outline-primary">View permissions</button></div></form></div>
+<form method="post" id="rp-form">
+<?=csrf_field()?><input type="hidden" name="role" value="<?=e($selectedRole)?>">
+<div class="row g-3 mb-3">
+<?php foreach(['total'=>['Total features',$total],'allowed'=>['Allowed',$allowed],'denied'=>['Denied',$total-$allowed]] as $key=>$stat):?><div class="col-4"><div class="card content-card p-3"><div class="small text-muted"><?=e($stat[0])?></div><div class="rp-count" id="rp-<?=$key?>"><?=$stat[1]?></div></div></div><?php endforeach;?>
 </div>
-<div class="alert alert-info border-0 small">
-  <strong>Security model:</strong> These settings can deny existing access, but never grant privileges or expand
-  department, zone, ward or officer visibility. Super Admin is always allowed, for recovery.
-  All changes are logged to the existing audit trail.
-</div>
-<?php if ($invalidMatrix): ?>
-  <div class="alert alert-danger">Permission settings could not be read. Non-Super-Admin access is denied until the configuration is repaired.</div>
-<?php endif; ?>
-<div class="card content-card p-4 mb-3">
-  <form method="get" class="row g-2 align-items-end">
-    <div class="col-md-6">
-      <label class="form-label">Select role to review</label>
-      <select name="role" class="form-select" onchange="this.form.submit()">
-        <?php foreach ($roles as $role): ?>
-          <option value="<?php echo e($role); ?>"<?php echo $selectedRole === $role ? ' selected' : ''; ?>><?php echo e($role); ?></option>
-        <?php endforeach; ?>
-      </select>
-    </div>
-    <div class="col-auto"><button type="submit" class="btn btn-outline-primary">View Permissions</button></div>
-    <div class="col-12 text-muted small mt-2">
-      <?php echo $selectedRole === 'Super Admin' ? 'Super Admin has fixed full access.' :
-          ($configured ? 'Customized restrictions are active for this role.' : 'Using existing role defaults (no custom restrictions).'); ?>
-    </div>
-  </form>
-</div>
-<div class="card content-card p-4">
-  <?php if ($canEdit && $selectedRole !== 'Super Admin' && !$invalidMatrix): ?>
-    <form method="post" action="<?php echo e(url('employee/page-permissions.php?role=' . rawurlencode($selectedRole))); ?>">
-      <?php echo csrf_field(); ?>
-      <input type="hidden" name="role" value="<?php echo e($selectedRole); ?>">
-      <input type="hidden" name="action" value="save">
-  <?php endif; ?>
-  <div class="d-flex align-items-center justify-content-between gap-2 mb-3">
-    <h2 class="admin-panel-heading"><?php echo e($selectedRole); ?> — Page & Action Permissions</h2>
-    <span class="admin-pill"><?php echo $configured ? 'Custom' : 'Baseline'; ?></span>
-  </div>
-  <div class="table-responsive">
-    <table class="table table-hover align-middle mb-0">
-      <thead><tr><th>Page / Action</th><th>Base Role Allowed</th><th>Effective Access</th><th><?php echo $canEdit ? 'Allowed after save' : 'Editable by Super Admin only'; ?></th></tr></thead>
-      <tbody>
-      <?php foreach ($catalog as $permission => $label): ?>
-        <?php
-          $baseline = baseline_permission($selectedRole, $permission);
-          $effective = can_access_permission(['role' => $selectedRole], $permission);
-          $checked = $selectedRole === 'Super Admin' ? true : ($configured ? $effective : $baseline);
-        ?>
-        <tr>
-          <td><strong><?php echo e($label); ?></strong><div class="small text-muted"><?php echo e($permission); ?></div></td>
-          <td><?php echo $baseline ? '<span class="text-success">Yes</span>' : '<span class="text-muted">No</span>'; ?></td>
-          <td><?php echo $effective ? '<span class="badge text-bg-success">Allowed</span>' : '<span class="badge text-bg-secondary">Denied</span>'; ?></td>
-          <td>
-            <input class="form-check-input" type="checkbox" name="access[<?php echo e(str_replace('.', '__', $permission)); ?>]"
-                   value="1"<?php echo $checked ? ' checked' : ''; ?>
-                   <?php echo (!$canEdit || !$baseline || $selectedRole === 'Super Admin' || $invalidMatrix) ? ' disabled' : ''; ?>
-                   aria-label="<?php echo e($label); ?>">
-          </td>
-        </tr>
-      <?php endforeach; ?>
-      </tbody>
-    </table>
-  </div>
-  <?php if ($canEdit && $selectedRole !== 'Super Admin' && !$invalidMatrix): ?>
-    <div class="d-flex flex-wrap gap-2 mt-4">
-      <button class="btn btn-primary" type="submit"><i class="bi bi-shield-check me-1"></i> Save restrictions for <?php echo e($selectedRole); ?></button>
-      <button class="btn btn-outline-secondary" type="submit" name="action" value="reset"
-              onclick="return confirm('Reset this role to its original PHP permissions?')">Restore role defaults</button>
-    </div>
-    </form>
-  <?php else: ?>
-    <p class="text-muted small mt-3 mb-0">Access changes are restricted to Super Admin. Viewing this matrix does not modify permissions.</p>
-  <?php endif; ?>
-</div>
-<p class="text-muted small mt-3">
-  The permission mapper applies to the Core PHP employee pages that have been integrated with the new permission gate.
-  Existing role checks and complaint data-scope filters remain in force. Public pages and third-party apps are not controlled by this panel.
-</p>
-<?php include __DIR__ . '/../includes/employee-footer.php'; ?>
+<div class="d-flex flex-wrap gap-2 mb-3">
+<?php if($canEdit):?><button type="button" class="btn btn-sm btn-outline-primary" data-bulk="allow">Allow all available</button><button type="button" class="btn btn-sm btn-outline-secondary" data-bulk="deny">Deny all available</button><button type="submit" class="btn btn-sm btn-outline-secondary" name="action" value="reset" onclick="return confirm('Restore inherited permissions for this role?')">Restore role defaults</button><?php endif;?>
+<div class="ms-auto"><input class="form-control form-control-sm" type="search" id="rp-search" placeholder="Search menus or features" aria-label="Search menus or features"></div></div>
+<div class="row g-3">
+<div class="col-xl-9">
+<?php foreach($groups as $group=>$menus):?><section class="rp-group mb-3"><div class="rp-group-title"><?=e($group)?></div>
+<?php foreach($menus as $menu=>$features):?><details class="rp-menu" data-menu="<?=e($menu)?>" data-group="<?=e($group)?>" open><summary class="d-flex align-items-center gap-2 mb-2"><i class="bi bi-chevron-down text-primary"></i><strong><?=e($menu)?></strong><span class="ms-auto small text-muted rp-menu-count"></span></summary>
+<?php if($canEdit):?><div class="d-flex gap-2 mb-2"><button type="button" class="btn btn-sm btn-outline-primary py-0" data-menu-bulk="allow">Allow menu</button><button type="button" class="btn btn-sm btn-outline-secondary py-0" data-menu-bulk="deny">Deny menu</button></div><?php endif;?>
+<?php foreach($features as $key=>$entry):
+$grant=role_feature_grantable($selectedRole,$key);$on=role_feature_allowed($target,$key);$default=role_feature_default($target,$key);$editable=$canEdit&&$grant;
+?><div class="rp-row" data-feature="<?=e($key)?>" data-label="<?=e($entry['label'])?>" data-page="<?=$entry['action']?'0':'1'?>">
+<div><div class="fw-semibold small"><?=e($entry['label'])?></div><div class="small text-muted"><?php if(!$grant):?>Protected for this role<?php elseif(!$default):?>Optional grant<?php else:?>Inherited access allowed<?php endif;?><?php if($entry['action']):?> · Action<?php endif;?></div></div>
+<select aria-label="<?=e($entry['label'])?>" class="form-select form-select-sm rp-choice" <?=$editable?'name="features['.e($key).']"':'disabled'?>>
+<option value="allow" <?=$on?'selected':''?>>Allow</option><option value="deny" <?=$on?'':'selected'?>>Deny</option></select></div><?php endforeach;?>
+</details><?php endforeach;?></section><?php endforeach;?>
+<?php if($canEdit):?><div class="card content-card p-3 mb-4"><button class="btn btn-primary" name="action" value="save"><i class="bi bi-shield-check me-1"></i> Save permissions for <?=e($selectedRole)?></button><small class="text-muted mt-2">Changes apply to the selected role. Existing role data scope does not change.</small></div><?php endif;?>
+</div><div class="col-xl-3"><div class="rp-preview"><strong>TIRUPPUR</strong><div class="small text-white-50 mb-2">Configured navigation preview</div><div id="rp-preview"></div><small class="text-white-50">Preview reflects selected page features; dependent route checks may further restrict access.</small></div></div></div></form>
+<?php if($user['role']==='Super Admin'):?><div class="card content-card p-3 mt-3"><h2 class="h5 fw-bold">Permission change history</h2><div class="table-responsive"><table class="table table-sm"><thead><tr><th>Date</th><th>Changed by</th><th>Role</th><th>Change</th></tr></thead><tbody>
+<?php foreach($history as $h):$d=json_decode($h['details_json']??'',true)?:[];?><tr><td><?=e($h['created_at'])?></td><td><?=e($h['full_name']??'Historical administrator')?></td><td><?=e($d['target_role']??'—')?></td><td><details><summary><?=e($h['action']==='role_features_reset'?'Restored defaults':'Saved permissions')?></summary><?php foreach($catalog as $key=>$entry):$before=$d['previous'][$key]??null;$after=$d['after'][$key]??null;if($before===$after)continue;?><div class="small"><?=e($entry['menu'].' / '.$entry['label'])?>: <?=$before===null?'Inherited':($before?'Allow':'Deny')?> → <?=$after===null?'Inherited':($after?'Allow':'Deny')?></div><?php endforeach;?></details></td></tr><?php endforeach;?>
+<?php if(!$history):?><tr><td colspan="4" class="text-muted">No feature changes recorded yet.</td></tr><?php endif;?></tbody></table></div></div><?php endif;?>
+<script>
+(()=>{const form=document.getElementById('rp-form'),menus=[...form.querySelectorAll('[data-menu]')],choices=[...form.querySelectorAll('.rp-choice')];function render(){let allowed=choices.filter(x=>x.value==='allow').length;document.getElementById('rp-allowed').textContent=allowed;document.getElementById('rp-denied').textContent=choices.length-allowed;const preview=document.getElementById('rp-preview');preview.replaceChildren();let group='';for(const m of menus){const rows=[...m.querySelectorAll('[data-feature]')];const on=rows.filter(r=>r.querySelector('select').value==='allow');m.querySelector('.rp-menu-count').textContent=on.length+'/'+rows.length+' allowed';if(!on.some(r=>r.dataset.page==='1'))continue;if(group!==m.dataset.group){group=m.dataset.group;const h=document.createElement('h6');h.textContent=group;preview.append(h);}const div=document.createElement('div');div.className='rp-preview-menu';div.textContent=m.dataset.menu;preview.append(div);}}function bulk(scope,value){scope.querySelectorAll('.rp-choice:not(:disabled)').forEach(x=>x.value=value);render();}form.addEventListener('change',render);form.querySelectorAll('[data-bulk]').forEach(b=>b.addEventListener('click',()=>bulk(form,b.dataset.bulk)));form.querySelectorAll('[data-menu-bulk]').forEach(b=>b.addEventListener('click',()=>bulk(b.closest('[data-menu]'),b.dataset.menuBulk)));document.getElementById('rp-search').addEventListener('input',e=>{const q=e.target.value.toLowerCase().trim();for(const m of menus){let found=false;for(const row of m.querySelectorAll('[data-feature]')){const show=(m.dataset.menu+' '+row.dataset.label).toLowerCase().includes(q);row.hidden=!show;found||=show;}m.hidden=!found;if(q&&found)m.open=true;}});render();})();
+</script>
+<?php include __DIR__.'/../includes/employee-footer.php';?>

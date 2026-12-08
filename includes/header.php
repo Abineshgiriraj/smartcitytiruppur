@@ -30,7 +30,7 @@ try {
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title><?php echo e($pageTitle); ?> | <?php echo e(APP_NAME); ?></title>
+    <title><?php echo e(t($pageTitle)); ?> | <?php echo e(APP_NAME); ?></title>
     <meta name="description" content="Tiruppur City Municipal Corporation public grievance redressal portal">
     <meta name="csrf-token" content="<?php echo e(csrf_token()); ?>">
     <link rel="preconnect" href="https://cdn.jsdelivr.net">
@@ -40,15 +40,22 @@ try {
     <link href="<?php echo e(url('assets/css/citizen-refresh.css?v=20261121b')); ?>" rel="stylesheet">
     <link href="<?php echo e(url('assets/css/civic-modern.css?v=20261124')); ?>" rel="stylesheet">
     <link href="<?php echo e(url('assets/css/neo-civic-experience.css?v=20261124')); ?>" rel="stylesheet">
+<style>
+.public-language-picker .form-select {width:auto; min-width:105px; color:#153b64; background-color:#fff; border-radius:100px; font:inherit; font-size:13px; cursor:pointer;}
+.public-language-picker option {color:#153b64; background:#fff;}
+html[lang="ta"] .neo-hero h1, html[lang="hi"] .neo-hero h1, html[lang="ml"] .neo-hero h1 {font-size:clamp(2.5rem,5vw,5.4rem); line-height:1.25; letter-spacing:normal; overflow-wrap:break-word;}
+html:not([lang="en"]) .neo-home h1, html:not([lang="en"]) .neo-home h2, html:not([lang="en"]) .brand-copy {letter-spacing:normal;}
+</style>
 </head>
 <body class="public-body">
+<?php require __DIR__ . "/public-ui-translator.php"; ?>
 <header class="public-header">
     <div class="utility-strip">
         <div class="container-xxl d-flex flex-wrap justify-content-between align-items-center gap-2">
             <div class="utility-left d-flex flex-wrap align-items-center gap-4">
                 <a href="tel:155304">
                     <i class="bi bi-telephone"></i>
-                    <span class="support-label">Customer Support:</span>
+                    <span class="support-label"><?= e(t('Customer Support:')) ?></span>
                     <strong>155304</strong>
                 </a>
                 <a href="mailto:<?php echo e(setting('support_email', 'commr.tiruppur@tn.gov.in')); ?>">
@@ -57,8 +64,19 @@ try {
                 </a>
             </div>
             <div class="utility-right d-flex align-items-center gap-3">
-                <a href="?lang=en" class="<?php echo $language === 'en' ? 'active' : ''; ?>">English</a>
-                <a href="?lang=ta" class="<?php echo $language === 'ta' ? 'active' : ''; ?>">தமிழ்</a>
+                <div class="public-language-picker d-inline-flex align-items-center gap-1">
+                    <i class="bi bi-globe" aria-hidden="true"></i>
+                    <select id="public-language" class="form-select form-select-sm" aria-label="<?= e(t('Language')) ?>">
+                        <?php foreach (['en'=>'English','ta'=>'தமிழ்','hi'=>'हिन्दी','ml'=>'മലയാളം'] as $code=>$label): ?>
+                            <option lang="<?= e($code) ?>" value="<?= e(public_language_link($code)) ?>" <?= $language === $code ? 'selected' : '' ?>><?= e($label) ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+                <script>
+                document.getElementById('public-language').addEventListener('change', function () {
+                    window.location.assign(this.value);
+                });
+                </script>
                 <a href="<?php echo e(url('employee/login.php')); ?>"><i class="bi bi-person-lock me-1"></i><?php echo e(t('login')); ?></a>
             </div>
         </div>
@@ -69,8 +87,8 @@ try {
             <a class="navbar-brand brand-wrap" href="<?php echo e(url('index.php')); ?>">
                 <img src="<?php echo e(url('assets/images/trippurlogo.png')); ?>" alt="Tiruppur City Municipal Corporation" class="brand-emblem">
                 <span class="brand-copy">
-                    <strong>TIRUPPUR CITY</strong>
-                    <strong>MUNICIPAL CORPORATION</strong>
+                    <strong><?= e(t('TIRUPPUR CITY')) ?></strong>
+                    <strong><?= e(t('MUNICIPAL CORPORATION')) ?></strong>
                 </span>
                 <img src="<?php echo e(url('assets/images/tamilnadulogo.png')); ?>" alt="Government of Tamil Nadu" class="brand-state-emblem">
             </a>
@@ -85,11 +103,12 @@ try {
                         <a class="nav-link <?php echo $activePage === 'home' ? 'active' : ''; ?>" href="<?php echo e(url('index.php')); ?>"><?php echo e(t('home')); ?></a>
                     </li>
                     <li class="nav-item dropdown">
-                        <a class="nav-link dropdown-toggle <?php echo $activePage === 'complaints' ? 'active' : ''; ?>" href="#" role="button" data-bs-toggle="dropdown"><?php echo e(t('complaints')); ?></a>
+                        <a class="nav-link dropdown-toggle <?php echo in_array($activePage, ['complaints', 'feedback'], true) ? 'active' : ''; ?>" href="#" role="button" data-bs-toggle="dropdown"><?php echo e(t('complaints')); ?></a>
                         <ul class="dropdown-menu">
                             <li><a class="dropdown-item" href="<?php echo e(url('new-complaint.php')); ?>"><span>›</span><?php echo e(t('new_complaint')); ?></a></li>
                             <li><a class="dropdown-item" href="<?php echo e(url('complaint-status.php')); ?>"><span>›</span><?php echo e(t('complaint_status')); ?></a></li>
                             <li><a class="dropdown-item" href="<?php echo e(url('escalation-period.php')); ?>"><span>›</span><?php echo e(t('escalation_period')); ?></a></li>
+                            <li><a class="dropdown-item<?= $activePage === 'feedback' ? ' active' : '' ?>" href="<?= e(url('feedback.php')) ?>"<?= $activePage === 'feedback' ? ' aria-current="page"' : '' ?>><span>›</span><?= e(t('feedback')) ?></a></li>
                         </ul>
                     </li>
                     <li class="nav-item dropdown">
@@ -97,7 +116,6 @@ try {
                         <ul class="dropdown-menu">
                             <li><a class="dropdown-item" href="<?php echo e(url('department-contacts.php')); ?>"><span>›</span><?php echo e(t('department_contacts')); ?></a></li>
                             <li><a class="dropdown-item" href="<?php echo e(url('grievance-contacts.php')); ?>"><span>›</span><?php echo e(t('grievance_contacts')); ?></a></li>
-                            <li><a class="dropdown-item" href="<?php echo e(url('site-manager.php')); ?>"><span>›</span><?php echo e(t('site_manager')); ?></a></li>
                         </ul>
                     </li>
                     <li class="nav-item">

@@ -22,6 +22,146 @@
     const zoneSelect = document.getElementById('zone_id');
     const latInput = document.getElementById('latitude');
     const lngInput = document.getElementById('longitude');
+    const localityMenu = document.getElementById('locality-suggestions');
+    let locationRevision = 0;
+    let localityTimer = null;
+    let localityRequest = null;
+    let localityVersion = 0;
+    let localityRows = [];
+    let activeLocality = -1;
+
+    function closeLocalityMenu() {
+        localityVersion++;
+        clearTimeout(localityTimer);
+        localityRequest?.abort();
+        localityRequest = null;
+        localityRows = [];
+        activeLocality = -1;
+        if (!localityMenu || !locationInput) return;
+        localityMenu.replaceChildren();
+        localityMenu.classList.remove('show');
+        locationInput.setAttribute('aria-expanded', 'false');
+        locationInput.removeAttribute('aria-activedescendant');
+    }
+
+    function showLocalityMenu() {
+        localityMenu.classList.add('show');
+        locationInput.setAttribute('aria-expanded', 'true');
+    }
+
+    function highlightLocality(index) {
+        activeLocality = index;
+        const options = Array.from(localityMenu.querySelectorAll('[role="option"]'));
+        options.forEach((option, i) => {
+            option.classList.toggle('active', i === index);
+            option.setAttribute('aria-selected', String(i === index));
+        });
+        if (options[index]) {
+            locationInput.setAttribute('aria-activedescendant', options[index].id);
+            options[index].scrollIntoView({block: 'nearest'});
+        }
+    }
+
+    function chooseLocality(row) {
+        if (!row || !locationInput || !wardSelect || !zoneSelect) return;
+        const ward = Array.from(wardSelect.options).find(option =>
+            option.value === String(row.ward_id) && option.dataset.zoneId === String(row.zone_id));
+        const zone = Array.from(zoneSelect.options).find(option =>
+            option.value === String(row.zone_id));
+        if (!ward || !zone) return;
+        locationRevision++;
+        locationInput.value = row.locality_name;
+        zoneSelect.value = zone.value;
+        zoneSelect.dispatchEvent(new Event('change', {bubbles: true}));
+        wardSelect.value = ward.value;
+        wardSelect.dispatchEvent(new Event('change', {bubbles: true}));
+        if (statusBox) statusBox.style.display = 'none';
+        closeLocalityMenu();
+        locationInput.focus();
+    }
+
+    async function searchLocalities(query, version) {
+        const controller = new AbortController();
+        localityRequest = controller;
+        try {
+            const body = new FormData();
+            body.append('action', 'search_localities');
+            body.append('query', query);
+            body.append('csrf_token', csrfToken);
+            const res = await fetch(baseUrl + '/ajax/street-gps.php', {
+                method: 'POST', body, signal: controller.signal
+            });
+            const data = await res.json();
+            if (version !== localityVersion || document.activeElement !== locationInput ||
+                locationInput.value.trim() !== query) return;
+            if (!res.ok || !data.ok || !Array.isArray(data.localities)) return;
+            localityMenu.replaceChildren();
+            localityRows = data.localities;
+            activeLocality = -1;
+            if (!localityRows.length) {
+                const empty = document.createElement('div');
+                empty.className = 'dropdown-item-text small text-muted';
+                empty.textContent = 'No matching locality. You can enter it manually.';
+                localityMenu.appendChild(empty);
+            } else {
+                localityRows.forEach((row, index) => {
+                    const option = document.createElement('div');
+                    option.id = 'locality-option-' + index;
+                    option.className = 'dropdown-item text-wrap';
+                    option.style.cursor = 'pointer';
+                    option.setAttribute('role', 'option');
+                    option.setAttribute('aria-selected', 'false');
+                    option.textContent = row.locality_name + ' (' + row.ward_no + ')';
+                    option.addEventListener('pointerdown', event => event.preventDefault());
+                    option.addEventListener('click', () => chooseLocality(row));
+                    localityMenu.appendChild(option);
+                });
+            }
+            showLocalityMenu();
+        } catch (error) {
+            if (error.name !== 'AbortError') {
+                console.warn('Locality autocomplete unavailable; manual entry is supported.');
+            }
+        } finally {
+            if (localityRequest === controller) localityRequest = null;
+        }
+    }
+
+    if (localityMenu && locationInput && wardSelect && zoneSelect) {
+        locationInput.addEventListener('input', () => {
+            locationRevision++;
+            closeLocalityMenu();
+            const query = locationInput.value.trim();
+            if (!query) return;
+            const version = localityVersion;
+            localityTimer = setTimeout(() => searchLocalities(query, version), 150);
+        });
+        locationInput.addEventListener('keydown', event => {
+            if (event.key === 'Escape') {
+                closeLocalityMenu();
+                return;
+            }
+            if (!localityMenu.classList.contains('show') || !localityRows.length) return;
+            if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                event.preventDefault();
+                const step = event.key === 'ArrowDown' ? 1 : -1;
+                const next = activeLocality < 0
+                    ? (step === 1 ? 0 : localityRows.length - 1)
+                    : (activeLocality + step + localityRows.length) % localityRows.length;
+                highlightLocality(next);
+            } else if (event.key === 'Enter' && activeLocality >= 0) {
+                event.preventDefault();
+                chooseLocality(localityRows[activeLocality]);
+            }
+        });
+        locationInput.addEventListener('blur', closeLocalityMenu);
+        locationInput.form?.addEventListener('reset', () => {
+            locationRevision++;
+            closeLocalityMenu();
+        });
+        wardSelect.addEventListener('change', () => { locationRevision++; });
+        zoneSelect.addEventListener('change', () => { locationRevision++; });
+    }
 
     // Ray-casting Point In Polygon matching for official Tiruppur Corporation GIS Boundaries
     function pointInPolygon(point, vs) {
@@ -74,6 +214,8 @@
     }
 
     async function detectLocation(isAuto = false) {
+        const requestRevision = locationRevision;
+        if (localityMenu) closeLocalityMenu();
         if (!navigator.geolocation) {
             if (!isAuto) setStatus('<i class="bi bi-exclamation-circle text-warning"></i> Geolocation is not supported by your browser.', 'warning');
             return;
@@ -90,6 +232,13 @@
 
         navigator.geolocation.getCurrentPosition(
             async (pos) => {
+                if (requestRevision !== locationRevision) {
+                    if (btnDetect) {
+                        btnDetect.disabled = false;
+                        btnDetect.innerHTML = '<i class="bi bi-crosshair me-1"></i> Capture Location';
+                    }
+                    return;
+                }
                 const coords = pos.coords;
                 if (latInput) latInput.value = coords.latitude.toFixed(7);
                 if (lngInput) lngInput.value = coords.longitude.toFixed(7);
@@ -123,6 +272,7 @@
                         body: formData
                     });
                     const data = await res.json();
+                    if (requestRevision !== locationRevision) return;
 
                     if (!data.ok) {
                         setStatus(`<i class="bi bi-info-circle text-warning"></i> ${data.message || 'Unable to resolve GPS location. Please select Ward manually.'}`, 'warning');
@@ -157,6 +307,7 @@
                         );
                     }
                 } catch (err) {
+                    if (requestRevision !== locationRevision) return;
                     console.error('GPS resolution failed:', err);
                     setStatus('<i class="bi bi-exclamation-triangle text-danger"></i> Error resolving GPS coordinates. You can choose Ward manually.', 'danger');
                 } finally {
@@ -171,7 +322,7 @@
                     btnDetect.disabled = false;
                     btnDetect.innerHTML = '<i class="bi bi-crosshair me-1"></i> Capture Location';
                 }
-                if (!isAuto) {
+                if (!isAuto && requestRevision === locationRevision) {
                     const msg = err.code === 1 ? 'Location access was not granted. Please select your Ward manually.' : 'Unable to retrieve location. Please select Ward manually.';
                     setStatus(`<i class="bi bi-info-circle text-warning"></i> ${msg}`, 'warning');
                 }
@@ -592,8 +743,8 @@
     // =========================================================================
     document.addEventListener('DOMContentLoaded', () => {
         // If ward is not yet selected, automatically trigger GPS capture
-        const currentWard = wardIdInput?.value;
-        if (!currentWard || currentWard === '0') {
+        const currentWard = wardSelect?.value;
+        if (btnDetect && wardSelect && !locationInput?.value.trim() && (!currentWard || currentWard === '0')) {
             detectLocation(true);
         }
     });

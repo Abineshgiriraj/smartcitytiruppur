@@ -10,22 +10,20 @@ $officerId = (int)$officer['id'];
 $pageTitle = 'Officer Dashboard';
 
 // 1. KPI Counts
-$kpiStmt = db()->prepare('
-    SELECT 
-        COUNT(*) as total_count,
-        SUM(CASE WHEN status IN ("Assigned", "Acknowledged") THEN 1 ELSE 0 END) as assigned_count,
-        SUM(CASE WHEN status = "In Progress" THEN 1 ELSE 0 END) as progress_count,
-        SUM(CASE WHEN status = "Resolved" THEN 1 ELSE 0 END) as resolved_count,
-        SUM(CASE WHEN status = "Closed" THEN 1 ELSE 0 END) as closed_count,
-        SUM(CASE WHEN status = "Reopened" THEN 1 ELSE 0 END) as reopened_count,
-        SUM(CASE WHEN status IN ("Assigned", "Acknowledged", "In Progress", "Reopened") AND due_at IS NOT NULL AND due_at < NOW() THEN 1 ELSE 0 END) as overdue_count
-    FROM complaints
-    WHERE assigned_officer_id = ? AND is_deleted = 0
-');
+$displaySql=complaint_officer_display_status_sql(db());
+$kpiStmt = db()->prepare("
+    SELECT COUNT(*) AS total_count,
+      SUM($displaySql='Registered') AS registered_count,
+      SUM($displaySql='Pending') AS pending_count,
+      SUM($displaySql='Closed') AS closed_count,
+      SUM($displaySql='Rejected') AS rejected_count,
+      SUM($displaySql='Reopened') AS reopened_count,
+      SUM(c.status NOT IN ('Resolved','Closed','Rejected') AND c.due_at IS NOT NULL AND c.due_at < NOW()) AS overdue_count
+    FROM complaints c WHERE c.assigned_officer_id=? AND c.is_deleted=0
+");
 $kpiStmt->execute([$officerId]);
 $kpis = $kpiStmt->fetch() ?: [
-    'total_count' => 0, 'assigned_count' => 0, 'progress_count' => 0,
-    'resolved_count' => 0, 'closed_count' => 0, 'reopened_count' => 0, 'overdue_count' => 0
+    'total_count'=>0,'registered_count'=>0,'pending_count'=>0,'closed_count'=>0,'rejected_count'=>0,'reopened_count'=>0,'overdue_count'=>0
 ];
 
 // 2. Feedback stats
@@ -47,7 +45,7 @@ $urgentStmt = db()->prepare('
     JOIN zones z ON z.id = c.zone_id
     JOIN wards w ON w.id = c.ward_id
     WHERE c.assigned_officer_id = ? AND c.is_deleted = 0
-      AND c.status IN ("Assigned", "Acknowledged", "In Progress", "Reopened")
+      AND c.status IN ("Registered", "Assigned", "Acknowledged", "In Progress", "Reopened")
     ORDER BY 
         CASE WHEN c.due_at IS NOT NULL AND c.due_at < NOW() THEN 0 ELSE 1 END ASC,
         c.due_at ASC,
@@ -133,27 +131,27 @@ include __DIR__ . '/../includes/employee-header.php';
     </div>
 
     <div class="col-6 col-lg-3">
-        <a href="<?php echo e(url('employee/my-complaints.php?status=Assigned')); ?>" class="text-decoration-none">
+        <a href="<?php echo e(url('employee/my-complaints.php?status=Pending')); ?>" class="text-decoration-none">
             <div class="card content-card border-0 shadow-sm h-100 p-3 hover-lift border-start border-4 border-warning">
                 <div class="d-flex align-items-center justify-content-between mb-2">
-                    <span class="text-muted small fw-semibold">New / Pending</span>
+                    <span class="text-muted small fw-semibold">Pending</span>
                     <span class="badge bg-warning-subtle text-warning p-2 rounded-circle"><i class="bi bi-hourglass-split fs-5"></i></span>
                 </div>
-                <div class="h3 fw-bold mb-0 text-warning"><?php echo number_format((int)$kpis['assigned_count']); ?></div>
+                <div class="h3 fw-bold mb-0 text-warning"><?php echo number_format((int)$kpis['pending_count']); ?></div>
                 <div class="text-muted small mt-1">Awaiting action / start</div>
             </div>
         </a>
     </div>
 
     <div class="col-6 col-lg-3">
-        <a href="<?php echo e(url('employee/my-complaints.php?status=In Progress')); ?>" class="text-decoration-none">
+        <a href="<?php echo e(url('employee/my-complaints.php?status=Registered')); ?>" class="text-decoration-none">
             <div class="card content-card border-0 shadow-sm h-100 p-3 hover-lift border-start border-4 border-info">
                 <div class="d-flex align-items-center justify-content-between mb-2">
-                    <span class="text-muted small fw-semibold">In Progress</span>
+                    <span class="text-muted small fw-semibold">Registered</span>
                     <span class="badge bg-info-subtle text-info p-2 rounded-circle"><i class="bi bi-tools fs-5"></i></span>
                 </div>
-                <div class="h3 fw-bold mb-0 text-info"><?php echo number_format((int)$kpis['progress_count']); ?></div>
-                <div class="text-muted small mt-1">Currently under work</div>
+                <div class="h3 fw-bold mb-0 text-info"><?php echo number_format((int)$kpis['registered_count']); ?></div>
+                <div class="text-muted small mt-1">Not yet opened by staff</div>
             </div>
         </a>
     </div>
@@ -179,8 +177,8 @@ include __DIR__ . '/../includes/employee-header.php';
       <i class="bi bi-arrow-repeat me-1"></i>Reopened (<?php echo (int)$kpis['reopened_count']; ?>)</a>
     <a class="btn btn-sm btn-outline-danger" href="<?php echo e(url('employee/my-complaints.php?status=Overdue')); ?>">
       <i class="bi bi-exclamation-triangle me-1"></i>Overdue (<?php echo (int)$kpis['overdue_count']; ?>)</a>
-    <a class="btn btn-sm btn-outline-success" href="<?php echo e(url('employee/my-complaints.php?status=Resolved')); ?>">
-      <i class="bi bi-check-circle me-1"></i>Resolved (<?php echo (int)$kpis['resolved_count']; ?>)</a>
+    <a class="btn btn-sm btn-outline-success" href="<?php echo e(url('employee/my-complaints.php?status=Rejected')); ?>">
+      <i class="bi bi-check-circle me-1"></i>Rejected (<?php echo (int)$kpis['rejected_count']; ?>)</a>
     <a class="btn btn-sm btn-outline-primary" href="<?php echo e(url('employee/officer-feedback.php')); ?>">
       <i class="bi bi-star me-1"></i>Feedback (<?php echo (int)$feedbackStats['review_count']; ?>)</a>
   </div>
@@ -282,13 +280,11 @@ include __DIR__ . '/../includes/employee-header.php';
                                     $dueText = '<span class="badge bg-warning text-dark">Due in ' . max(1, $diffHours) . 'h</span>';
                                 }
                             }
-                            $statusBadgeClass = match($c['status']) {
-                                'Assigned' => 'bg-warning text-dark',
-                                 'Acknowledged' => 'bg-primary text-white',
-                                'In Progress' => 'bg-info text-dark',
-                                'Reopened' => 'bg-danger',
-                                'Resolved' => 'bg-success',
-                                'Closed' => 'bg-secondary',
+                            $officerDisplayStatus = complaint_officer_display_status(db(),$c);
+                            $statusBadgeClass = match($officerDisplayStatus) {
+                                'Pending' => 'bg-warning text-dark',
+                                'Reopened', 'Rejected' => 'bg-danger',
+                                'Closed' => 'bg-success',
                                 default => 'bg-secondary'
                             };
                         ?>
@@ -311,7 +307,7 @@ include __DIR__ . '/../includes/employee-header.php';
                                 <div>Zone <?php echo e($c['zone_no']); ?> &bull; Ward <?php echo e($c['ward_no']); ?></div>
                             </td>
                             <td>
-                                <span class="badge <?php echo $statusBadgeClass; ?> px-2 py-1"><?php echo e($c['status']); ?></span>
+                                <span class="badge <?php echo $statusBadgeClass; ?> px-2 py-1"><?php echo e($officerDisplayStatus); ?></span>
                             </td>
                             <td>
                                 <?php echo $dueText; ?>

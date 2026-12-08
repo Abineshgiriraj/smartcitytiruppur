@@ -137,7 +137,7 @@ include __DIR__ . '/includes/header.php';
     <article class="status-result-card mb-4">
         <header class="status-result-head d-flex flex-wrap justify-content-between align-items-start gap-3">
             <div><div class="small text-muted">Complaint Reference Number</div><h2 class="h4 fw-bold mb-1"><?php echo e($complaint['reference_no']); ?></h2><div class="small text-muted">Registered: <?php echo e(date('d-m-Y h:i A', strtotime($complaint['created_at']))); ?></div></div>
-            <span class="badge text-bg-<?php echo e(status_badge_class($complaint['status'])); ?> fs-6"><?php echo e($complaint['status']); ?></span>
+            <span class="badge text-bg-<?php echo e(status_badge_class(complaint_display_status(db(),$complaint))); ?> fs-6"><?php echo e(complaint_display_status(db(),$complaint)); ?></span>
         </header>
         <ul class="nav status-tabs px-3" role="tablist">
             <li class="nav-item"><button class="nav-link active" data-bs-toggle="tab" data-bs-target="#<?php echo $tabId; ?>-status" type="button">Status</button></li>
@@ -149,7 +149,7 @@ include __DIR__ . '/includes/header.php';
             <div class="tab-pane fade show active" id="<?= e($tabId) ?>-status">
                 <div class="row g-4">
                     <div class="col-md-6"><dl class="detail-list">
-                        <dt>Complaint Status</dt><dd><?= e($complaint['status']) ?></dd>
+                        <dt>Complaint Status</dt><dd><?= e(complaint_display_status(db(),$complaint)) ?></dd>
                         <dt>Department</dt><dd><?= e($complaint['department_name']) ?></dd>
                         <dt>Category</dt><dd><?= e($complaint['category_name']) ?></dd><dt>Submission source</dt><dd><?= e($complaint['source']??'—') ?></dd>
                     </dl></div>

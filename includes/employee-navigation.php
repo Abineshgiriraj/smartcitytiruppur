@@ -14,8 +14,24 @@ function employee_navigation(array $user): array
         $visible = [];
         foreach ($links as $link) {
             [$target,$name,$permission,$roles] = $link;
-            if ($roles && !in_array($role,$roles,true)) continue;
-            if ($permission !== null && !can_access_permission($user,$permission)) continue;
+            $path = (string)parse_url($target, PHP_URL_PATH);
+            parse_str((string)(parse_url($target, PHP_URL_QUERY) ?: ''), $query);
+            if ($path === 'icts-reports.php' && !$query && function_exists('role_feature_allowed')) {
+                foreach (role_feature_icts_reports() as $type=>$reportLabel) {
+                    if (role_feature_allowed($user,'icts-'.$type)) {
+                        $visible[] = ['icts-reports.php?type='.rawurlencode($type),$name];
+                        break;
+                    }
+                }
+                continue;
+            }
+            $key = function_exists('role_feature_route') ? role_feature_route($path,$query,$user) : null;
+            if ($key !== null) {
+                if (!role_feature_allowed($user,$key)) continue;
+            } else {
+                if ($roles && !in_array($role,$roles,true)) continue;
+                if ($permission !== null && !can_access_permission($user,$permission)) continue;
+            }
             $visible[] = [$target,$name];
         }
         if ($visible) $groups[$group][] = ['key'=>$key,'label'=>$label,'icon'=>$icon,'links'=>$visible];
@@ -48,8 +64,8 @@ function employee_navigation(array $user): array
         ['complaint-centre.php?view=repeated','Potential repeats','complaints.view',[]],
     ]);
     $add('Complaint Management','escalation','Escalation Centre','bi-diagram-3-fill',[
-        ['escalation-reports.php','Escalation reports','escalation.view',$manager],
-        ['escalation.php','Overdue monitor','escalation.view',$manager],
+        ['escalation-reports.php','Escalation reports','escalation.view',[]],
+        ['escalation.php','Overdue monitor','escalation.view',[]],
         ['escalation-audit.php','Configuration audit','masters.view',$admin],
     ]);
     $add('Complaint Management','allocation','Allocation & Review','bi-shuffle',[
@@ -69,8 +85,11 @@ function employee_navigation(array $user): array
         ['officer-complaint-report.php','Workload and performance','complaints.view',$manager],
         ['legacy-officer-report.php','Verified historical report','complaints.view',$global],
     ]);
+    $add('Reports','staff-performance','Staff Activity & Performance','bi-person-lines-fill',[
+        ['staff-performance.php','Staff activity and performance',null,['Super Admin']],
+    ]);
     $add('Administration','officers','Officer Management','bi-people',[
-        ['officers.php','Officer directory','officers.view',$manager],
+        ['officers.php','Officer directory','officers.view',[]],
         ['masters.php?section=officers','Officer master','masters.view',$admin],
         ['masters.php?section=mappings','Officer mapping','masters.view',$admin],
         ['user-mapping-details.php','Mapping details','masters.view',$admin],

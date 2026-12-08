@@ -300,12 +300,8 @@ final class RemoteAttachmentService
             }
         }
 
-        $toDelete = [];
-        foreach ($existing as $fname) {
-            if (!isset($entries[$fname])) {
-                $toDelete[] = $fname;
-            }
-        }
+        // A scan cannot prove that a file was intentionally deleted. Preserve old index rows.
+        $notSeen = count(array_diff($existing, array_keys($entries)));
 
         if ($toInsert) {
             $sqlPrefix = 'INSERT IGNORE INTO remote_attachment_index (reference_no, attachment_kind, source_complaint_id, prefix, prefix_order, filename, file_ext, mime_type, indexed_at) VALUES ';
@@ -327,12 +323,7 @@ final class RemoteAttachmentService
             }
         }
 
-        if ($toDelete) {
-            foreach (array_chunk($toDelete, 250) as $chunk) {
-                $placeholders = implode(',', array_fill(0, count($chunk), '?'));
-                $this->pdo->prepare("DELETE FROM remote_attachment_index WHERE filename IN ({$placeholders})")->execute($chunk);
-            }
-        }
+        // Never delete index entries or originals during synchronization.
 
         $this->recordLastSyncTimestamp();
 
@@ -340,7 +331,8 @@ final class RemoteAttachmentService
             'ok'                        => true,
             'total_valid'               => count($entries),
             'inserted'                  => count($toInsert),
-            'removed'                   => count($toDelete),
+            'removed'                   => 0,
+            'previously_indexed_not_seen' => $notSeen,
             'skipped_unmatched_closure' => $skippedUnmatchedClosure,
         ];
     }
@@ -370,7 +362,7 @@ final class RemoteAttachmentService
         if ($cnt === 0 || $lastSyncTs <= 0 || (time() - $lastSyncTs) > $ttl) {
             if ($this->isRemoteReachable()) {
                 $res = $this->syncIndex();
-                return !empty($res['ok']);
+                return !empty($res['ok']) || $cnt > 0;
             }
         }
         return $cnt > 0;
@@ -387,7 +379,7 @@ final class RemoteAttachmentService
 
         $sharePath = $this->getSharePath();
         $prefixes = $this->config['prefixes'] ?? ['one', 'two', 'third', 'Fouth'];
-        $exts = ['jpg', 'png', 'jpeg', 'pdf', 'docx'];
+        $exts = array_keys($this->config['allowed_extensions'] ?? []);
         $found = [];
 
         foreach ($prefixes as $prefix) {
@@ -421,7 +413,7 @@ final class RemoteAttachmentService
 
         $sharePath = $this->getSharePath();
         $prefixes = ['one_closed_', 'one_closed_ ', 'two_closed_', 'two_closed_ '];
-        $exts = ['jpg', 'jpeg', 'png', 'pdf'];
+        $exts = array_keys($this->config['allowed_extensions'] ?? []);
         $found = [];
 
         foreach ($prefixes as $prefix) {
@@ -561,10 +553,14 @@ final class RemoteAttachmentService
             );
             $stmt->execute([$referenceNo]);
             $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
-        } elseif ($this->isRemoteReachable()) {
-            $rows = $this->probeExactReferenceFiles($referenceNo);
         }
-
+        // A populated index does not imply that this reference has all its files.
+        $rows = $this->mergeCachedCandidates($complaintId, $referenceNo, 'citizen', $rows);
+        $orders = array_unique(array_column($rows, 'prefix_order'));
+        if (count($orders) < 4 && $this->isRemoteReachable()) {
+            $rows = array_merge($rows, $this->probeExactReferenceFiles($referenceNo));
+        }
+        usort($rows, static fn($a,$b) => ((int)$a['prefix_order'] <=> (int)$b['prefix_order']) ?: strcasecmp($a['filename'],$b['filename']));
         return $this->hydrateRemoteRows($complaintId, $referenceNo, $rows, $localAttachments, 'citizen', true);
     }
 
@@ -593,11 +589,32 @@ final class RemoteAttachmentService
             );
             $stmt->execute([$complaintId, $referenceNo]);
             $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
-        } elseif ($this->isRemoteReachable()) {
-            $rows = $this->probeExactClosureFiles($complaintId);
         }
-
+        $rows = $this->mergeCachedCandidates($complaintId, $referenceNo, 'closure', $rows);
+        $orders = array_unique(array_column($rows, 'prefix_order'));
+        if (count($orders) < 2 && $this->isRemoteReachable()) {
+            $rows = array_merge($rows, $this->probeExactClosureFiles($complaintId));
+        }
+        usort($rows, static fn($a,$b) => ((int)$a['prefix_order'] <=> (int)$b['prefix_order']) ?: strcasecmp($a['filename'],$b['filename']));
         return $this->hydrateRemoteRows($complaintId, $referenceNo, $rows, $localAttachments, 'closure', $isStaff);
+    }
+
+    /** Recover verified files already cached even if their index entries are missing. */
+    private function mergeCachedCandidates(int $complaintId, string $referenceNo, string $kind, array $rows): array
+    {
+        if (empty($this->config['cache_enabled'])) return $rows;
+        $root = realpath($this->getCacheDir());
+        $dir = realpath($this->getCacheDir() . DIRECTORY_SEPARATOR . $complaintId);
+        if (!$root || !$dir || !str_starts_with(strtolower($dir), strtolower(rtrim($root,"\\/").DIRECTORY_SEPARATOR))) return $rows;
+        foreach (new DirectoryIterator($dir) as $file) {
+            if ($file->isDot() || !$file->isFile() || $file->isLink() || $file->getSize() <= 0) continue;
+            $p = $this->parseVerifiedFilename($file->getFilename());
+            if (!$p || $p['attachment_kind'] !== $kind) continue;
+            if ($kind === 'citizen' ? $p['reference_no'] !== $referenceNo : (int)$p['source_complaint_id'] !== $complaintId) continue;
+            $p['file_size']=$file->getSize();
+            $rows[]=$p;
+        }
+        return $rows;
     }
 
     /**

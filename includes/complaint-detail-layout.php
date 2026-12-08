@@ -7,11 +7,11 @@ declare(strict_types=1);
  */
 $detailAudience = $detailAudience ?? 'public';
 $detailIsStaff = $detailAudience === 'staff';
-$detailStatus = (string)($complaint['status'] ?? 'Registered');
+$detailStatus = complaint_display_status(db(),$complaint);
 $detailStatusClass = match ($detailStatus) {
     'Resolved','Closed' => 'scd-status-success',
     'Rejected' => 'scd-status-danger',
-    'Assigned','Acknowledged','In Progress' => 'scd-status-progress',
+    'Assigned','Acknowledged','In Progress','Pending' => 'scd-status-progress',
     'Reopened' => 'scd-status-warning',
     default => 'scd-status-neutral',
 };
@@ -26,15 +26,129 @@ $detailDash = static function ($value): string {
 $detailOwnerVerified = $detailIsStaff
     || ((string)($_SESSION['otp_verified_mobile']['tracking'] ?? '') !== ''
         && hash_equals((string)($complaint['mobile_no'] ?? ''),(string)$_SESSION['otp_verified_mobile']['tracking']));
+$detailNativeReviews = [];
+$detailLegacyReviews = [];
+$detailNativeFeedbackError = false;
+$detailLegacyFeedbackError = false;
+if ($detailOwnerVerified) {
+    try {
+        $nativeReviewQuery = db()->prepare(
+            'SELECT id, rating, feedback_text, created_at FROM feedback WHERE complaint_id=? ORDER BY created_at DESC,id DESC'
+        );
+        $nativeReviewQuery->execute([(int)$complaint['id']]);
+        $detailNativeReviews = $nativeReviewQuery->fetchAll(PDO::FETCH_ASSOC);
+    } catch (Throwable $error) {
+        $detailNativeFeedbackError = true;
+        log_message('Complaint feedback lookup failed: '.$error->getMessage());
+    }
+    try {
+        // Both the original complaint ID and reference must be verified.
+        // EXISTS prevents duplicated reviews if the raw complaint snapshot has duplicate rows.
+        $legacyReviewQuery = db()->prepare(
+            "SELECT r.ReviewandRatingID AS id,
+                    CASE WHEN TRIM(r.Rating) IN ('1','2','3','4','5')
+                         THEN CAST(TRIM(r.Rating) AS UNSIGNED) ELSE NULL END AS rating,
+                    r.Remarks AS feedback_text,
+                    CASE WHEN r.EntryDate IS NULL OR r.EntryDate < '2000-01-01'
+                         THEN NULL ELSE r.EntryDate END AS created_at
+             FROM raw_reviewandrating r
+             JOIN complaints c ON c.id=r.ComplaintID AND c.is_deleted=0
+             WHERE c.id=? AND c.reference_no=?
+               AND EXISTS (SELECT 1 FROM raw_complaints rc
+                           WHERE rc.ComplaintID=c.id AND rc.ComplaintReferenceNo=c.reference_no)
+             ORDER BY created_at DESC,r.ReviewandRatingID DESC"
+        );
+        $legacyReviewQuery->execute([(int)$complaint['id'],(string)$complaint['reference_no']]);
+        $detailLegacyReviews = $legacyReviewQuery->fetchAll(PDO::FETCH_ASSOC);
+        require_once __DIR__ . '/feedback-analysis.php';
+        $excludedLegacyMap = feedback_excluded_legacy_ids(db())['raw_reviewandrating'] ?? [];
+        if ($excludedLegacyMap) {
+            $detailLegacyReviews = array_values(array_filter(
+                $detailLegacyReviews,
+                static fn(array $rev): bool => !isset($excludedLegacyMap[(int)($rev['id'] ?? 0)])
+            ));
+        }
+    } catch (Throwable $error) {
+        $detailLegacyFeedbackError = true;
+        log_message('Historical complaint feedback lookup failed: '.$error->getMessage());
+    }
+}
 $detailArea = $detailDash($complaint['zone_no']??null).' · '.$detailDash($complaint['ward_no']??null);
 $detailCitizenContactPublic = (bool)($detailCitizenContactPublic??false);
 $detailPhone = $detailDash($complaint['mobile_no']??null);
 $detailEmail = $detailDash($complaint['email']??null);
 $detailAddress = $detailDash($complaint['communication_address']??null);
+$detailCanSeePrivateContact = $detailIsStaff || !empty($detailCanManageContact);
+if (!$detailCanSeePrivateContact && !$detailCitizenContactPublic) {
+    $scdLocalProject = strtolower(str_replace('\\', '/', (string)realpath(dirname(__DIR__))));
+    if ($scdLocalProject !== 'd:/xampp/htdocs/test/smartcitytiruppur' && empty($detailOwnerVerified)) {
+        $detailPhone = $detailPhone==='—'?'—':mask_mobile($detailPhone);
+    }
+    $detailEmail = $detailEmail==='—'?'—':'Not shared publicly';
+}
+if (!$detailCanSeePrivateContact) $detailAddress=$detailAddress==='—'?'—':'Not shared publicly';
 $detailJourney = $detailJourney ?? complaint_journey(db(),$complaint,$detailIsStaff);
 $detailPublicHistory = $detailPublicHistory ?? [];
 $detailLatest = $detailPublicHistory ? end($detailPublicHistory) : null;
 $detailLatestRemark = citizen_latest_remark($detailPublicHistory);
+require_once __DIR__.'/complaint-detail-milestones.php';
+$rollout=complaint_view_rollout(db());
+$detailTracked=$rollout!==null && (int)$complaint['id']>(int)$rollout['baseline_complaint_id']
+    && (string)($complaint['created_at']??'')>=(string)$rollout['enabled_at'];
+$detailFirstViewedAt=null;
+if ($detailTracked) {
+    $viewQuery=db()->prepare('SELECT first_viewed_at FROM complaint_first_views WHERE complaint_id=?');
+    $viewQuery->execute([(int)$complaint['id']]);
+    $detailFirstViewedAt=$viewQuery->fetchColumn()?:null;
+}
+$detailMilestones=complaint_detail_milestones(
+    $detailPublicHistory,$detailStatus,$complaint['created_at']??null,$detailTracked,
+    $detailFirstViewedAt,$complaint['closed_at']??$complaint['resolved_at']??null
+);
+$detailMilestoneMessages=[
+    'Registered'=>'Complaint received.',
+    'Pending'=>'Complaint awaiting completion.',
+    'Closed'=>'Complaint completed.',
+    'Rejected'=>'Complaint rejected.',
+    'Reopened'=>'Complaint reopened for further action.',
+];
+// Move audience-authorized officer photographs into the shared attachment gallery.
+$closureAttachments = $closureAttachments ?? [];
+$detailEvidenceByHistory = $detailEvidenceByHistory ?? [];
+$gallerySeen = [];
+foreach ($closureAttachments as $file) {
+    if (empty($file['is_remote']) && !empty($file['id'])) $gallerySeen[(int)$file['id']] = true;
+}
+$galleryStatuses = [];
+foreach ($detailPublicHistory as $event) {
+    $galleryStatuses[(int)($event['id']??0)] = (string)($event['new_status']??'');
+}
+foreach ($detailEvidenceByHistory as $historyId=>$files) {
+    $remaining = [];
+    $status = $galleryStatuses[(int)$historyId]??'';
+    foreach ($files as $file) {
+        $id = (int)($file['id']??0);
+        if (!$detailIsStaff && empty($file['public'])) continue;
+        if ((int)($file['complaint_id']??0)!==(int)$complaint['id']) continue;
+        $photo = in_array(strtolower((string)($file['mime_type']??'')), ['image/jpeg','image/png','image/gif','image/webp'], true);
+        if (!$photo || $id<=0) { $remaining[]=$file; continue; }
+        if (!isset($gallerySeen[$id])) {
+            $file['gallery_label'] = in_array(strtolower($status), ['closed','resolved'], true)
+                ? 'Closure evidence' : 'Officer evidence'.($status!==''?' ┬╖ '.$status:'');
+            $closureAttachments[]=$file;
+            $gallerySeen[$id]=true;
+        }
+    }
+    if ($remaining) $detailEvidenceByHistory[$historyId]=$remaining;
+    else unset($detailEvidenceByHistory[$historyId]);
+}
+$detailRemarkEntries=[];
+foreach (array_reverse($detailPublicHistory) as $event) {
+    $hasRemark=!empty($event['is_actual_remark']) && trim((string)($event['remarks']??''))!==''
+        && ($detailIsStaff || ($detailLatestRemark && (int)$event['id']===(int)$detailLatestRemark['id']));
+    $hasEvidence=!empty($detailEvidenceByHistory[(int)($event['id']??0)]);
+    if ($hasRemark || $hasEvidence) $detailRemarkEntries[]=['event'=>$event,'show_remark'=>$hasRemark];
+}
 $detailLocation = complaint_journey_location($complaint);
 $detailOfficerPhone = $detailJourney['contacts']['phone'];
 $detailOfficerEmail = $detailJourney['contacts']['email'];
@@ -51,6 +165,29 @@ $detailFileSize = static function ($bytes): string {
     return number_format($num/1024,1).' KB';
 };
 ?>
+<style id="smartcity-complaint-view-readability-20261208">
+.scd.scd {font-size:17px;line-height:1.6}
+.scd.scd .scd-section-title h2 {font-size:22px;line-height:1.35;overflow-wrap:anywhere}
+.scd.scd .scd-section-title small,.scd.scd .scd-overline {font-size:13px}
+.scd.scd .scd-details dt {font-size:15px;line-height:1.45}
+.scd.scd .scd-details dd {font-size:16px;line-height:1.5;overflow-wrap:anywhere}
+.scd.scd .scd-officer-profile strong,.scd.scd .scd-remark-officer {font-size:21px;font-weight:750;line-height:1.4;overflow-wrap:anywhere}
+.scd.scd .scd-officer-profile span:not(.scd-officer-avatar) {font-size:15px}
+.scd.scd .scd-event-top strong {font-size:18px;line-height:1.4}
+.scd.scd .scd-description,.scd.scd .scd-event-remarks,.scd.scd .scd-compact-empty,.scd.scd .scd-feedback-existing p {font-size:17px;line-height:1.65;overflow-wrap:anywhere}
+.scd.scd .scd-event-top time,.scd.scd .scd-remark-meta,.scd.scd .scd-file-text small,.scd.scd .scd-count {font-size:14px;line-height:1.5}
+.scd.scd .scd-summary strong,.scd.scd .scd-hero-meta strong,.scd.scd .scd-file-text strong {font-size:16px;line-height:1.45;overflow-wrap:anywhere}
+.scd.scd .scd-summary small,.scd.scd .scd-hero-meta small {font-size:14px}
+.scd.scd .scd-status {font-size:16px}
+.scd.scd .scd-closure-gallery .scd-user-gallery {display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
+.scd.scd .scd-closure-gallery .scd-user-photo {width:100%;max-width:none;min-width:0}
+.scd.scd .scd-closure-gallery .scd-user-photo-link {display:block;width:100%;padding:5px;cursor:zoom-in}
+.scd.scd .scd-closure-gallery .scd-user-photo-link img {display:block;width:100%;height:auto;max-height:380px;object-fit:contain}
+.scd.scd .scd-event-top {flex-wrap:wrap;gap:4px 12px}
+.scd.scd .scd-details>div {min-width:0}
+@media(max-width:575px){.scd.scd .scd-section-title h2{font-size:20px}.scd.scd .scd-officer-profile strong,.scd.scd .scd-remark-officer{font-size:19px}}
+@media print{.scd.scd .scd-closure-gallery .scd-user-photo{break-inside:avoid}}
+</style>
 <article class="scd scd-<?php echo $detailIsStaff?'staff':'public'; ?>" aria-labelledby="scd-title">
   <div class="scd-toolbar no-print">
     <a class="scd-back" href="<?php echo e($detailBackUrl); ?>"><i class="bi bi-arrow-left" aria-hidden="true"></i><span><?php echo $detailIsStaff?'Back to complaints':'Back to tracking'; ?></span></a>
@@ -111,70 +248,24 @@ $detailFileSize = static function ($bytes): string {
           <div><dt>Full name</dt><dd><?php echo e($detailDash($complaint['citizen_name']??null)); ?></dd></div>
           <div><dt>Mobile number</dt><dd><?php echo e($detailPhone); ?></dd></div>
           <div><dt>Email address</dt><dd><?php echo e($detailEmail); ?></dd></div>
+          <div><dt>Submission source</dt><dd><?php echo e($detailDash($complaint['source']??null)); ?></dd></div>
           <div class="scd-detail-wide"><dt>Communication address</dt><dd><?php echo nl2br(e($detailAddress)); ?></dd></div>
         </dl>
       </section>
 
-      <section class="scd-panel scd-timeline-panel" aria-labelledby="scd-timeline-title">
-        <div class="scd-section-title"><span class="scd-section-icon"><i class="bi bi-clock-history"></i></span><div><small><?= 'COMPLAINT UPDATES' ?></small><h2 id="scd-timeline-title">Officer Remarks &amp; Progress</h2></div>
-          <span class="scd-count"><?= count($detailPublicHistory) ?> updates</span>
-        </div>
-        <?php if (!$detailPublicHistory): ?>
-          <div class="scd-empty"><i class="bi bi-clock"></i><strong><?= $detailIsStaff ? 'No recorded activity' : 'No recorded complaint updates yet' ?></strong><span><?= $detailIsStaff ? 'Status updates will appear here as they are recorded.' : 'Official action taken and officer remarks will appear here.' ?></span></div>
-        <?php else: ?>
-          <ol class="scd-timeline">
-            <?php foreach (array_reverse($detailPublicHistory) as $item): ?>
-              <?php
-                $actorLabel=trim((string)($item['officer_name']??''));
-                if ($actorLabel!=='' && !empty($item['designation'])) $actorLabel.=' ('.$item['designation'].')';
-              ?>
-              <li class="scd-event">
-                <span class="scd-event-dot" aria-hidden="true"></span>
-                <div class="scd-event-top"><strong><?php echo e($detailDash($item['new_status']??null)); ?></strong><time datetime="<?php echo e($item['changed_at']??''); ?>"><?php echo e($detailDate($item['changed_at']??null)); ?></time></div>
-                <?php if ($actorLabel!==''): ?><span class="scd-event-actor"><i class="bi bi-person-circle" aria-hidden="true"></i><?= e($actorLabel) ?> · Responsible officer</span><?php endif; ?>
-                <?php if (trim((string)($item['remarks']??''))!==''): ?><p class="scd-event-remarks"><?= nl2br(e($item['remarks'])) ?></p><?php endif; ?>
-                <?php include __DIR__.'/complaint-evidence-display.php'; ?>
-              </li>
-            <?php endforeach; ?>
-          </ol>
-        <?php endif; ?>
-      </section>
-
-      <?php if ($detailIsStaff): ?>
-        <details class="scd-panel scd-internal-history">
-          <summary class="fw-bold">Internal activity &amp; remark review</summary>
-          <?php if (!empty($canReviewRemarks)): ?><p class="small text-muted mt-2">Review older officer remarks here. Publish only the actual updates intended for citizens.</p><?php endif; ?>
-          <ol class="scd-timeline mt-3">
-          <?php foreach (array_reverse($history) as $item): ?>
-            <li class="scd-event"><span class="scd-event-dot"></span><div class="scd-event-top"><strong><?= e($item['new_status']??'Updated') ?></strong><time><?= e($detailDate($item['changed_at']??null)) ?></time></div>
-            <span class="scd-event-actor">Updated by: <?= e(($item['full_name']??'')?:'System') ?></span>
-            <?php if (!empty($item['remarks'])): ?><p class="scd-event-remarks"><?= nl2br(e($item['remarks'])) ?></p><?php endif; ?>
-                 <?php if ($detailIsStaff && !empty($item['changed_by']) && trim((string)($item['remarks']??''))!==''): ?>
-                   <?php $remarkPublished = ($item['remark_visibility']??'')==='citizen_remark_published'; ?>
-                   <small class="text-muted"><?= $remarkPublished ? 'Published to citizens' : (($item['remark_visibility']??'')==='citizen_remark_private' ? 'Internal only' : 'Legacy / not explicitly reviewed') ?></small>
-                   <?php if (!empty($canReviewRemarks)): ?>
-                     <form method="post" class="mt-2 no-print" onsubmit="return confirm('Change remark visibility? Publish only citizen-facing text without confidential details.');">
-                       <?= csrf_field() ?>
-                       <input type="hidden" name="id" value="<?= (int)$complaint['id'] ?>">
-                       <input type="hidden" name="action" value="review_remark_visibility">
-                       <input type="hidden" name="history_id" value="<?= (int)$item['id'] ?>">
-                       <button class="btn btn-sm btn-outline-secondary" name="remark_visibility" value="<?= $remarkPublished ? 'private' : 'publish' ?>" type="submit"><?= $remarkPublished ? 'Make internal' : 'Publish reviewed remark' ?></button>
-                       <?php if (!$remarkPublished && empty($item['remark_visibility'])): ?><button class="btn btn-sm btn-outline-secondary" type="submit" name="remark_visibility" value="private">Keep internal</button><?php endif; ?>
-                     </form>
-                   <?php endif; ?>
-                 <?php endif; ?>
-
-            </li>
-          <?php endforeach; ?>
-          </ol>
-        </details>
-      <?php endif; ?>
-
+      <style>
+        .scd .scd-remark-officer{font-size:1.12rem;font-weight:750;line-height:1.35;color:#153a58;display:block;overflow-wrap:anywhere}
+        .scd .scd-remark-meta{font-size:.82rem;color:#60788d;display:flex;flex-wrap:wrap;gap:6px 12px;margin-top:4px}
+        .scd .scd-remark-entry+.scd-remark-entry{border-top:1px solid #e2ebf2;padding-top:16px;margin-top:16px}
+        .scd .scd-remark-entry .scd-event-remarks{margin:10px 0 0;overflow-wrap:anywhere}
+        .scd .scd-status-milestone .scd-event-top strong{font-size:1rem}
+        .scd .scd-status-milestone .scd-event-remarks{margin-top:7px}
+      </style>
       <?php
       $closureAttachments = $closureAttachments ?? [];
-      $renderAttachmentCards = static function (array $items) use ($detailAttachmentUrl, $detailDash, $detailFileSize, $detailIsStaff, $complaint): void {
+      $renderAttachmentCards = static function (array $items, bool $gallery = false) use ($detailAttachmentUrl, $detailDash, $detailFileSize, $detailIsStaff, $complaint): void {
         ?>
-        <div class="scd-files">
+        <div class="scd-files<?php echo $gallery ? ' scd-user-gallery' : ''; ?>">
           <?php foreach ($items as $attachment):
             $isImage=str_starts_with((string)($attachment['mime_type']??''),'image/');
             $isPdf=(string)($attachment['mime_type']??'')==='application/pdf';
@@ -190,6 +281,23 @@ $detailFileSize = static function ($bytes): string {
             $fileName=$detailDash($attachment['original_name']??null);
             $isStaffOnlyDoc = $detailIsStaff && array_key_exists('public', $attachment) && empty($attachment['public']);
           ?>
+            <?php if ($gallery && $isImage): ?>
+              <figure class="scd-user-photo">
+                <a class="scd-user-photo-link" href="<?php echo e($inlineUrl); ?>" target="_blank" rel="noopener"
+                   data-title="<?php echo e($fileName); ?>" data-download="<?php echo e($downloadUrl); ?>"
+                   onclick="if (typeof openComplaintImageModal === 'function') { openComplaintImageModal(this.href, this.dataset.title, this.dataset.download); return false; }"
+                   aria-label="View attachment <?php echo e($fileName); ?>">
+                  <img src="<?php echo e($inlineUrl); ?>" alt="<?php echo e($fileName); ?>" loading="lazy">
+                </a>
+                <figcaption class="scd-user-photo-caption">
+                  <?php if ($isStaffOnlyDoc): ?><small>Staff only</small><?php endif; ?>
+                  <a href="<?php echo e($downloadUrl); ?>" class="scd-file-download" title="Download attachment" aria-label="Download <?php echo e($fileName); ?>" download>
+                    <i class="bi bi-download" aria-hidden="true"></i>
+                  </a>
+                </figcaption>
+              </figure>
+              <?php continue; ?>
+            <?php endif; ?>
             <div class="scd-file <?php echo $isImage ? 'scd-file-with-image' : ''; ?>">
               <?php if ($isImage): ?>
                 <div class="scd-file-preview-wrap">
@@ -219,25 +327,46 @@ $detailFileSize = static function ($bytes): string {
       };
       ?>
 
+      <style>
+        .scd .scd-user-gallery{grid-template-columns:repeat(auto-fill,minmax(min(100%,210px),1fr));gap:16px;align-items:start}
+        .scd .scd-user-photo{margin:0;min-width:0;max-width:220px}
+        .scd .scd-user-photo-link{display:block;width:100%;border:1px solid #d4e2eb;padding:3px;border-radius:5px;background:#fff;cursor:zoom-in}
+        .scd .scd-user-photo-link img{display:block;width:100%;height:auto;max-height:270px;object-fit:contain}
+        .scd .scd-user-photo-link:focus-visible{outline:2px solid #2381ac;outline-offset:3px}
+        .scd .scd-user-photo-caption{display:flex;align-items:center;justify-content:flex-end;gap:8px}
+        .scd .scd-user-photo-caption small{margin-right:auto;color:#52677a}
+        .scd .scd-user-gallery>.scd-file{grid-column:1/-1}
+        .scd .scd-closure-gallery .scd-user-gallery{grid-template-columns:minmax(0,1fr);gap:14px}
+        .scd .scd-closure-gallery .scd-user-photo{max-width:none;width:100%}
+        .scd .scd-closure-gallery .scd-user-photo-link img{max-height:380px;object-fit:contain}
+        .scd .scd-closure-gallery .scd-user-photo-link{padding:5px}
+        @media print{.scd .scd-closure-gallery .scd-user-photo{break-inside:avoid}}
+      </style>
       <section class="scd-panel" aria-labelledby="scd-attachments-title">
-        <div class="scd-section-title"><span class="scd-section-icon"><i class="bi bi-paperclip"></i></span><div><small>SUPPORTING EVIDENCE</small><h2 id="scd-attachments-title">Citizen &amp; Historical Attachments</h2></div>
+        <div class="scd-section-title"><span class="scd-section-icon"><i class="bi bi-paperclip"></i></span><div><h2 id="scd-attachments-title">User Attachments</h2></div>
           <span class="scd-count"><?php echo count($attachments); ?> file<?php echo count($attachments)===1?'':'s'; ?></span>
         </div>
         <?php if (!$attachments): ?>
           <div class="scd-compact-empty"><i class="bi bi-paperclip"></i> No attachments uploaded</div>
         <?php else: ?>
-          <?php $renderAttachmentCards($attachments); ?>
+          <?php $renderAttachmentCards($attachments, true); ?>
         <?php endif; ?>
       </section>
 
-      <?php if ($closureAttachments): ?>
-      <section class="scd-panel" aria-labelledby="scd-closure-evidence-title">
-        <div class="scd-section-title"><span class="scd-section-icon"><i class="bi bi-check2-circle"></i></span><div><small>VERIFIED ACTION TAKEN</small><h2 id="scd-closure-evidence-title">Action Taken – Closure Evidence</h2></div>
-          <span class="scd-count"><?php echo count($closureAttachments); ?> file<?php echo count($closureAttachments)===1?'':'s'; ?></span>
-        </div>
-        <?php $renderAttachmentCards($closureAttachments); ?>
+      <section class="scd-panel scd-timeline-panel" aria-labelledby="scd-timeline-title">
+        <div class="scd-section-title"><span class="scd-section-icon"><i class="bi bi-clock-history"></i></span><div><h2 id="scd-timeline-title">Complaint Status</h2></div></div>
+        <ol class="scd-timeline">
+          <?php foreach ($detailMilestones as $milestone): ?>
+            <li class="scd-event scd-status-milestone">
+              <span class="scd-event-dot" aria-hidden="true"></span>
+              <div class="scd-event-top"><strong><?= e($milestone['status']) ?></strong>
+                <?php if ($milestone['at']): ?><time datetime="<?= e($milestone['at']) ?>"><?= e($detailDate($milestone['at'])) ?></time><?php endif; ?>
+              </div>
+              <p class="scd-event-remarks"><?= e($detailMilestoneMessages[$milestone['status']]??'Complaint status updated.') ?></p>
+            </li>
+          <?php endforeach; ?>
+        </ol>
       </section>
-      <?php endif; ?>
 
       <!-- Lightbox / Modal for Large Image View -->
       <div id="complaintImageModal" class="scd-image-modal" style="display:none;" onclick="closeComplaintImageModal(event)">
@@ -294,20 +423,45 @@ $detailFileSize = static function ($bytes): string {
       });
       </script>
 
-      <?php if (!$detailIsStaff && ($canReopen || in_array($detailStatus,['Resolved','Closed'],true))): ?>
+      <?php if ($detailIsStaff || $detailNativeReviews || $detailLegacyReviews ||
+          $detailNativeFeedbackError || $detailLegacyFeedbackError ||
+          (!$detailIsStaff && (!empty($canReopen) || in_array($detailStatus,['Resolved','Closed'],true)))): ?>
       <section class="scd-panel" aria-labelledby="scd-feedback-title">
         <div class="scd-section-title"><span class="scd-section-icon"><i class="bi bi-star"></i></span><div><small>YOUR EXPERIENCE</small><h2 id="scd-feedback-title">Citizen Feedback</h2></div></div>
-        <?php if ($complaintFeedback): ?>
-          <div class="scd-feedback-existing"><div class="scd-stars" aria-label="<?php echo (int)$complaintFeedback['rating']; ?> out of 5 stars">
-            <?php for($i=1;$i<=5;$i++): ?><i class="bi bi-star<?php echo $i<=(int)$complaintFeedback['rating']?'-fill':''; ?>"></i><?php endfor; ?>
-          </div><p><?php echo nl2br(e($complaintFeedback['feedback_text'])); ?></p></div>
-        <?php elseif (!((string)($_SESSION['otp_verified_mobile']['tracking'] ?? '') !== '' && hash_equals((string)($complaint['mobile_no'] ?? ''), (string)($_SESSION['otp_verified_mobile']['tracking'] ?? '')))): ?>
-          <div class="scd-compact-empty">Verify your registered mobile number via OTP to submit feedback for this complaint. <a class="ms-1 fw-semibold" href="<?php echo e(url('complaint-status.php?search_type=mobile')); ?>">Verify mobile number</a></div>
-        <?php else: ?>
+        <?php if ($detailNativeFeedbackError || $detailLegacyFeedbackError): ?>
+          <div class="scd-compact-empty">Some feedback is temporarily unavailable.</div>
+        <?php endif; ?>
+        <?php foreach (['New Portal'=>$detailNativeReviews,'Old Portal'=>$detailLegacyReviews] as $reviewSource=>$reviewRows): ?>
+          <?php foreach ($reviewRows as $review): ?>
+            <div class="scd-feedback-existing scd-remark-entry">
+              <div class="scd-remark-meta"><strong><?= e($reviewSource) ?></strong>
+                <span><?= e($review['created_at'] ? $detailDate($review['created_at']) : 'Original date unavailable') ?></span>
+              </div>
+              <?php $reviewRating=(int)($review['rating']??0); ?>
+              <?php if ($reviewRating>=1 && $reviewRating<=5): ?>
+                <div class="scd-stars" aria-label="<?= $reviewRating ?> out of 5 stars">
+                  <?php for($i=1;$i<=5;$i++): ?><i aria-hidden="true" class="bi bi-star<?= $i<=$reviewRating?'-fill':'' ?>"></i><?php endfor; ?>
+                  <span><?= $reviewRating ?>/5</span>
+                </div>
+              <?php else: ?><div class="small text-muted">No rating provided</div><?php endif; ?>
+              <?php if ($detailIsStaff || $reviewSource==='New Portal'): ?>
+                <?php if (trim((string)($review['feedback_text']??''))!==''): ?><p><?= nl2br(e($review['feedback_text'])) ?></p><?php endif; ?>
+              <?php else: ?><p class="small text-muted">Historical remarks are available to authorized municipal staff.</p><?php endif; ?>
+            </div>
+          <?php endforeach; ?>
+        <?php endforeach; ?>
+        <?php if (!$detailOwnerVerified && !empty($complaintFeedback)): ?>
+          <div class="scd-compact-empty">Feedback has been submitted. Verify your mobile number to view your feedback.</div>
+        <?php elseif (!$detailIsStaff && !$detailOwnerVerified && empty($complaintFeedback) && in_array($detailStatus,['Resolved','Closed'],true)): ?>
+          <div class="scd-compact-empty">
+            Verify your registered mobile number via OTP to submit feedback for this complaint.
+            <a class="ms-1 fw-semibold" href="<?php echo e(url('complaint-status.php?search_type=mobile')); ?>">Verify mobile number</a>
+          </div>
+        <?php elseif (!$detailIsStaff && $detailOwnerVerified && empty($complaintFeedback) && !$detailNativeFeedbackError && in_array($detailStatus,['Resolved','Closed'],true)): ?>
           <?php require_once __DIR__ . '/feedback-validation.php'; ?>
           <form method="post" class="scd-form" style="position:relative;">
-            <?php echo feedback_form_guard_fields('complaint_feedback_' . (int)$complaint['id']); ?>
             <?php echo csrf_field(); ?>
+            <?php echo feedback_form_guard_fields('complaint_feedback_' . (int)$complaint['id']); ?>
             <input type="hidden" name="reference_no" value="<?php echo e($complaint['reference_no']); ?>">
             <input type="hidden" name="feedback_complaint_id" value="<?php echo (int)$complaint['id']; ?>">
             <fieldset class="scd-rating"><legend>How satisfied are you?</legend>
@@ -318,7 +472,10 @@ $detailFileSize = static function ($bytes): string {
             <button class="btn btn-primary mt-3" type="submit"><i class="bi bi-send me-1"></i>Submit feedback</button>
           </form>
         <?php endif; ?>
-        <?php if($canReopen): ?>
+        <?php if ($detailIsStaff && !$detailNativeReviews && !$detailLegacyReviews && !$detailNativeFeedbackError && !$detailLegacyFeedbackError): ?>
+          <div class="scd-compact-empty">No feedback submitted yet.</div>
+        <?php endif; ?>
+        <?php if(!$detailIsStaff && !empty($canReopen)): ?>
           <div class="scd-subsection scd-reopen">
             <h3>Need to reopen this complaint?</h3>
             <p>Not satisfied with the resolution? You can request a reopening within the permitted time.</p>
@@ -351,7 +508,7 @@ $detailFileSize = static function ($bytes): string {
       <?php if (!$detailIsStaff && $detailOfficerPhone===''): ?><p class="small text-muted mt-3 mb-0"><a href="<?= e(url('department-contacts.php')) ?>">Municipal department contacts</a></p><?php endif; ?>
     </section>
 
-      <?php include __DIR__.'/complaint-journey-layout.php'; ?>
+      <?php if ($detailIsStaff) include __DIR__.'/complaint-journey-layout.php'; ?>
       <section class="scd-panel" aria-labelledby="scd-info-title">
         <div class="scd-section-title"><span class="scd-section-icon"><i class="bi bi-clipboard"></i></span><div><h2 id="scd-info-title">Complaint Information</h2></div></div>
         <dl class="scd-details">
@@ -364,14 +521,40 @@ $detailFileSize = static function ($bytes): string {
           <?php if (!empty($complaint['closed_at'])): ?><div><dt>Closed on</dt><dd><?= e($detailDate($complaint['closed_at'])) ?></dd></div><?php endif; ?>
         </dl>
       </section>
-      <section class="scd-panel" aria-labelledby="scd-latest-remark-title">
-        <div class="scd-section-title"><span class="scd-section-icon"><i class="bi bi-chat-left-text"></i></span><div><h2 id="scd-latest-remark-title">Latest Remark</h2></div></div>
-        <?php if ($detailLatestRemark): ?>
-          <p class="scd-event-remarks"><?= nl2br(e($detailLatestRemark['remarks'])) ?></p>
-          <?php if (!empty($detailLatestRemark['officer_name'])): ?><strong><?= e($detailLatestRemark['officer_name']) ?></strong><p class="small text-muted mb-1"><?= e($detailLatestRemark['designation']??'') ?></p><?php endif; ?>
-          <p class="small text-muted mb-0"><?= e($detailDate($detailLatestRemark['changed_at'])) ?></p>
-        <?php else: ?><p class="small text-muted mb-0">No published officer remark yet.</p><?php endif; ?>
+      <section class="scd-panel scd-closure-gallery" aria-labelledby="scd-closure-evidence-title">
+        <div class="scd-section-title"><span class="scd-section-icon"><i class="bi bi-check2-circle"></i></span><div><h2 id="scd-closure-evidence-title">Closed Attachments</h2></div>
+          <span class="scd-count"><?php echo count($closureAttachments); ?> file<?php echo count($closureAttachments)===1?'':'s'; ?></span>
+        </div>
+        <?php if (!$closureAttachments): ?>
+          <div class="scd-compact-empty"><i class="bi bi-paperclip"></i> No attachments uploaded</div>
+        <?php else: ?>
+          <?php $renderAttachmentCards($closureAttachments, true); ?>
+        <?php endif; ?>
       </section>
+
+      <section class="scd-panel" aria-labelledby="scd-officer-remarks-title">
+        <div class="scd-section-title"><span class="scd-section-icon"><i class="bi bi-chat-left-text"></i></span><div><h2 id="scd-officer-remarks-title"><?= $detailIsStaff?'Officer Remarks':'Latest Update' ?></h2></div></div>
+        <?php if (!$detailRemarkEntries): ?>
+          <div class="scd-compact-empty">No officer update yet.</div>
+        <?php else: ?>
+          <?php foreach ($detailRemarkEntries as $entry): $item=$entry['event']; ?>
+            <div class="scd-remark-entry">
+              <?php if ($entry['show_remark']): ?>
+                <strong class="scd-remark-officer"><?= e(trim((string)($item['officer_name']??''))!==''?$item['officer_name']:'Municipal staff update') ?></strong>
+                <div class="scd-remark-meta">
+                  <?php if (!empty($item['designation'])): ?><span><?= e($item['designation']) ?></span><?php endif; ?>
+                  <?php if (!empty($item['changed_at'])): ?><time><?= e($detailDate($item['changed_at'])) ?></time><?php endif; ?>
+                </div>
+                <p class="scd-event-remarks"><?= nl2br(e($item['remarks'])) ?></p>
+              <?php elseif (!empty($item['changed_at'])): ?>
+                <div class="scd-remark-meta"><time><?= e($detailDate($item['changed_at'])) ?></time></div>
+              <?php endif; ?>
+              <?php include __DIR__.'/complaint-evidence-display.php'; ?>
+            </div>
+          <?php endforeach; ?>
+        <?php endif; ?>
+      </section>
+
     </aside>
   </div>
   <p class="small text-center no-print">Need help? <a href="<?= e(url('contact.php')) ?>">Contact municipal support</a></p>

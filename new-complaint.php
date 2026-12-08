@@ -10,35 +10,91 @@ $assignedOfficer = null;
 $assignedToIntake = false;
 $old = $_POST;
 
-try {
-    $departments = db()->query(
-        'SELECT id, department_name FROM departments WHERE is_active = 1 ORDER BY department_name'
-    )->fetchAll();
-} catch (Throwable $exception) {
-    $departments = [];
-    $errors[] = 'Master data is not available. Ask the administrator to configure departments.';
-}
+$registrationUser = current_user();
 
-// Preload categories by department
-$categoriesByDepartment = [];
+$requiresComplaintCaptcha = !(
+    $registrationUser !== null &&
+    can_access_permission(
+        $registrationUser,
+        'complaints.update'
+    )
+);
+
+// Only authenticated intake staff may specify a non-website source.
+$submissionSources = [
+    'Website', 'WhatsApp', 'Social Media', 'Newspaper', 'Call Centre',
+    'By Commissioner', 'By Post', 'Email', 'CM Cell Petition',
+    'Collector Office', 'By Mayor', 'Mobile App', 'Others',
+];
+$sourceUser = null;
+$canSelectSubmissionSource = false;
+if (!empty($_SESSION['user_id'])) {
+    try {
+        $sourceUser = current_user();
+        $canSelectSubmissionSource = $sourceUser !== null
+            && in_array($sourceUser['role'] ?? '', ['Super Admin', 'Admin', 'Call Centre'], true);
+    } catch (Throwable $exception) {
+        // A failed authentication lookup must never grant source-selection access.
+        log_message('Submission source authorization failed: ' . $exception->getMessage());
+    }
+}
+$submissionSource = 'Website';
+
+// Keep every active original category available, but promote common categories.
+$preferredCategoryNames = [
+    'Garbage',
+    'Request for Cleaning of Drainage',
+    'UGD - Cleaning of Drainage',
+    'Dog - Catching',
+    'Non illumination of Street Light',
+    'Water Supply Wastage due to Broken/Damaged Pipeline',
+    'Removal of Temporary Encroachment',
+    'Door to Door collection',
+    'Maintenance/Repairs Of Roads',
+];
+$categoryNameKey = static function (string $name): string {
+    $name = str_replace(['–', '—', '−'], '-', trim($name));
+    $name = preg_replace('/\s*-\s*/u', '-', $name) ?? $name;
+    return strtolower(preg_replace('/\s+/u', ' ', $name) ?? $name);
+};
+$allCategories = [];
+$preferredCategories = [];
+$otherCategories = [];
 $categoryLoadFailed = false;
 try {
     $rows = db()->query(
-        'SELECT cc.id, cc.department_id, cc.category_name, cc.sla_days
+        'SELECT cc.id, cc.department_id, cc.category_name, cc.sla_days, d.department_name
          FROM complaint_categories cc
          JOIN departments d ON d.id=cc.department_id AND d.is_active=1
          WHERE cc.is_active=1
          ORDER BY cc.category_name,cc.id'
     )->fetchAll(PDO::FETCH_ASSOC);
+    $byName = [];
     foreach ($rows as $row) {
-        $categoriesByDepartment[(int)$row['department_id']][] = [
-            'id' => (int)$row['id'],
-            'category_name' => (string)$row['category_name'],
-            'sla_days' => (int)$row['sla_days']
-        ];
+        $id = (int)$row['id'];
+        $allCategories[$id] = $row;
+        $byName[$categoryNameKey((string)$row['category_name'])][] = $id;
     }
+    foreach ($preferredCategoryNames as $name) {
+        $matches = $byName[$categoryNameKey($name)] ?? [];
+        // Never guess between duplicate names; keep both original IDs in Others.
+        if (count($matches) !== 1) {
+            log_message('Preferred complaint category missing or ambiguous: ' . $name);
+            continue;
+        }
+        $id = $matches[0];
+        $preferredCategories[$id] = $allCategories[$id];
+    }
+    $otherCategories = array_diff_key($allCategories, $preferredCategories);
+    foreach ($otherCategories as $id => &$row) {
+        $duplicate = count($byName[$categoryNameKey((string)$row['category_name'])]) > 1;
+        $row['display_name'] = $row['category_name'] . ($duplicate
+            ? ' — ' . $row['department_name'] . ' (#' . $id . ')' : '');
+    }
+    unset($row);
 } catch (Throwable $error) {
     $categoryLoadFailed = true;
+    $errors[] = 'Complaint categories are unavailable. Please reload the page.';
     log_message('Complaint category preload failed: ' . $error->getMessage());
 }
 
@@ -59,6 +115,24 @@ try {
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     verify_csrf();
 
+    // Ignore any submitted source from citizens or unauthorized roles.
+    // Missing or blank values are optional and default to Website.
+    if ($canSelectSubmissionSource) {
+        $requestedSource = $_POST['submission_source'] ?? '';
+        if (!is_string($requestedSource)) {
+            $errors[] = 'Invalid submission source.';
+        } else {
+            $requestedSource = trim($requestedSource);
+            if ($requestedSource !== '') {
+                if (in_array($requestedSource, $submissionSources, true)) {
+                    $submissionSource = $requestedSource;
+                } else {
+                    $errors[] = 'Invalid submission source. Please select a listed option.';
+                }
+            }
+        }
+    }
+
     $name = trim($_POST['name'] ?? '');
     $mobile = normalize_mobile($_POST['mobile_no'] ?? '');
     $email = trim($_POST['email'] ?? '');
@@ -69,8 +143,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $assessmentNo = trim($_POST['assessment_no'] ?? '');
     $latitude = trim($_POST['latitude'] ?? '');
     $longitude = trim($_POST['longitude'] ?? '');
-    $departmentId = (int)($_POST['department_id'] ?? 0);
-    $categoryId = (int)($_POST['complaint_category_id'] ?? 0);
+    // The UI's Others value is a navigation choice, never a database category.
+    // Never trust a department ID sent by the browser.
+    $primaryCategory = $_POST['complaint_category_id'] ?? '';
+    $requestedCategory = $primaryCategory === 'other'
+        ? ($_POST['other_category_id'] ?? '') : $primaryCategory;
+    $categoryId = is_string($requestedCategory) && preg_match('/^[1-9][0-9]*$/D', $requestedCategory)
+        ? (int)$requestedCategory : 0;
+    $allowedCategories = $primaryCategory === 'other' ? $otherCategories : $preferredCategories;
+    $departmentId = isset($allowedCategories[$categoryId])
+        ? (int)$allowedCategories[$categoryId]['department_id'] : 0;
     $description = trim($_POST['description'] ?? ($_POST['description_english'] ?? ''));
     $captchaAnswer = trim($_POST['captcha_answer'] ?? '');
 
@@ -103,9 +185,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
     }
 
-    if ($departmentId <= 0 || $categoryId <= 0) $errors[] = 'Select a department and complaint category.';
+    if ($departmentId <= 0 || $categoryId <= 0) $errors[] = 'Select a valid complaint category.';
     if ($description === '') $errors[] = 'Complaint description is required.';
-    if (($_SESSION['complaint_captcha'] ?? '') !== strtolower($captchaAnswer)) $errors[] = 'Captcha answer is incorrect.';
+    if ($requiresComplaintCaptcha) {
+        $expectedCaptcha = $_SESSION['complaint_captcha'] ?? '';
+
+        if (!is_string($expectedCaptcha)
+            || $expectedCaptcha === ''
+            || $captchaAnswer === ''
+            || !hash_equals($expectedCaptcha, strtolower($captchaAnswer))) {
+            $errors[] = 'Captcha answer is incorrect.';
+        }
+    }
 
     // 3. Multi-file upload processing
     $files = $_FILES['attachments'] ?? null;
@@ -182,16 +273,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $pdo->beginTransaction();
 
             $categoryStmt = $pdo->prepare(
-                'SELECT id, sla_days FROM complaint_categories
-                 WHERE id = ? AND department_id = ? AND is_active = 1 LIMIT 1'
+                'SELECT cc.id, cc.department_id, cc.sla_days FROM complaint_categories cc
+                 JOIN departments d ON d.id=cc.department_id AND d.is_active=1
+                 WHERE cc.id = ? AND cc.is_active = 1 LIMIT 1'
             );
-            $categoryStmt->execute([$categoryId, $departmentId]);
+            $categoryStmt->execute([$categoryId]);
             $category = $categoryStmt->fetch();
 
             if (!$category) {
                 throw new RuntimeException('The selected complaint category is invalid.');
             }
 
+            $departmentId = (int)$category['department_id'];
             $dueDate = date('Y-m-d H:i:s', strtotime('+' . (int)$category['sla_days'] . ' days'));
             $derivedLocationAddress = trim(($doorNo !== '' ? $doorNo . ', ' : '') . $locationName);
 
@@ -225,7 +318,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $descTamil,
                 $descEnglish,
                 'Registered',
-                'Website',
+                $submissionSource,
                 $dueDate,
             ]);
 
@@ -302,12 +395,32 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             $assignedOfficer = get_assigned_officer_for_complaint($complaintId);
 
+            // Attribution is written in the same transaction as the complaint.
+            // The authenticated session, never the submitted source, identifies staff.
+            $actor = $canSelectSubmissionSource ? $sourceUser : null;
+            $registrationChannel = $actor !== null ? 'Staff'
+                : ($sourceUser !== null ? 'Other authenticated' : (!empty($_SESSION['user_id']) ? 'Unknown' : 'Citizen'));
+            $pdo->prepare(
+                'INSERT INTO complaint_registration_activity
+                    (complaint_id, registered_by_user_id, registered_by_name, registered_by_role,
+                     registration_channel, submission_source, registered_at)
+                 SELECT id, ?, ?, ?, ?, ?, created_at FROM complaints WHERE id = ?'
+            )->execute([
+                $actor !== null ? (int)$actor['id'] : null,
+                $actor['full_name'] ?? null,
+                $actor['role'] ?? null,
+                $registrationChannel,
+                $submissionSource,
+                $complaintId,
+            ]);
+
             $pdo->commit();
 
             unset($_SESSION['otp_verified_mobile']['complaint']);
             $_SESSION['complaint_captcha'] = strtolower(bin2hex(random_bytes(2)));
             $successReference = $reference;
             $old = [];
+            $submissionSource = 'Website';
             audit_log(null, 'public_complaint_created', 'complaint', $complaintId, ['reference_no' => $reference]);
         } catch (Throwable $exception) {
             if ($pdo->inTransaction()) $pdo->rollBack();
@@ -437,6 +550,17 @@ include __DIR__ . '/includes/header.php';
                             <input class="form-control" type="email" name="email" value="<?php echo e($old['email'] ?? ''); ?>" placeholder="name@example.com">
                         </div>
                     </div>
+                    <?php if ($canSelectSubmissionSource): ?>
+                    <div class="col-md-6">
+                        <label for="submission_source" class="form-label fw-semibold">Submission Source <span class="text-muted fw-normal">(Optional)</span></label>
+                        <select class="form-select" id="submission_source" name="submission_source">
+                            <?php foreach ($submissionSources as $sourceOption): ?>
+                                <option value="<?php echo e($sourceOption); ?>" <?php echo $submissionSource === $sourceOption ? 'selected' : ''; ?>><?php echo e($sourceOption); ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                        <div class="small text-muted mt-1">Defaults to Website if no other source is selected.</div>
+                    </div>
+                    <?php endif; ?>
                 </div>
             </div>
         </section>
@@ -454,14 +578,21 @@ include __DIR__ . '/includes/header.php';
                 <div id="complaint-location-status" style="display: none;"></div>
 
                 <div class="row g-3">
-                    <!-- Location / Area Name (Simple Text - No Table Dropdown) -->
+                    <!-- Location / Area Name (existing text input with locality suggestions) -->
                     <div class="col-lg-6">
-                        <label class="form-label fw-semibold required">Location / Area / Landmark</label>
+                        <label class="form-label fw-semibold required" for="location_name">Location / Area / Landmark</label>
+                        <div class="position-relative">
                         <div class="input-group">
                             <span class="input-group-text bg-light"><i class="bi bi-pin-map"></i></span>
                             <input class="form-control form-control-lg" id="location_name" name="location_name"
                                    placeholder="Enter area, colony, street or landmark..."
+                                   autocomplete="off" role="combobox" aria-autocomplete="list"
+                                   aria-controls="locality-suggestions" aria-expanded="false"
                                    value="<?php echo e($old['location_name'] ?? ($old['street_name'] ?? '')); ?>" required>
+                        </div>
+                        <div id="locality-suggestions" role="listbox" aria-label="Matching localities"
+                             class="dropdown-menu shadow-sm w-100 p-1"
+                             style="position:absolute; top:100%; left:0; max-height:260px; overflow-y:auto;"></div>
                         </div>
                         <div class="form-text small">Enter your locality or nearest landmark.</div>
                     </div>
@@ -538,44 +669,46 @@ include __DIR__ . '/includes/header.php';
             </div>
             <div class="card-body p-4">
                 <div class="row g-3">
-                    <div class="col-md-6">
-                        <label class="form-label fw-semibold required">Department</label>
-                        <select class="form-select form-select-lg" id="department_id" name="department_id" data-category-source required>
-                            <option value="">Select Department</option>
-                            <?php foreach ($departments as $department): ?>
-                                <option value="<?php echo (int)$department['id']; ?>" <?php echo ((string)($old['department_id'] ?? '') === (string)$department['id']) ? 'selected' : ''; ?>>
-                                    <?php echo e($department['department_name']); ?>
-                                </option>
-                            <?php endforeach; ?>
-                        </select>
-                    </div>
-
+                    <?php
+                        $currentPrimary = is_string($old['complaint_category_id'] ?? null)
+                            ? $old['complaint_category_id'] : '';
+                        $currentOther = is_string($old['other_category_id'] ?? null)
+                            ? $old['other_category_id'] : '';
+                    ?>
                     <div class="col-md-6">
                         <label class="form-label fw-semibold required" for="complaint_category_id">Complaint Category</label>
-                        <?php
-                            $currentDepartment = (int)($old['department_id'] ?? 0);
-                            $currentCategory = (int)($old['complaint_category_id'] ?? 0);
-                            $initialOptions = $categoriesByDepartment[$currentDepartment] ?? [];
-                        ?>
-                        <select class="form-select form-select-lg" id="complaint_category_id" name="complaint_category_id"
-                                data-selected="<?php echo $currentCategory; ?>" required>
+                        <select class="form-select form-select-lg" id="complaint_category_id" name="complaint_category_id" required>
                             <option value="">Select complaint category</option>
-                            <?php foreach ($initialOptions as $categoryOption): ?>
-                                <option value="<?php echo (int)$categoryOption['id']; ?>" <?php echo ((int)$categoryOption['id'] === $currentCategory) ? 'selected' : ''; ?>>
-                                    <?php echo e($categoryOption['category_name'] . ' (' . $categoryOption['sla_days'] . ' days)'); ?>
+                            <?php foreach ($preferredCategories as $id => $categoryOption): ?>
+                                <option value="<?php echo $id; ?>" <?php echo $currentPrimary === (string)$id ? 'selected' : ''; ?>>
+                                    <?php echo e($categoryOption['category_name']); ?>
                                 </option>
                             <?php endforeach; ?>
-                        </select>
-                        <div class="form-text small" id="complaint-category-help">
-                            <?php if ($categoryLoadFailed): ?>
-                                Category data unavailable; please reload the page.
-                            <?php elseif ($currentDepartment > 0): ?>
-                                <?php echo count($initialOptions); ?> categories available.
-                            <?php else: ?>
-                                Select a department to display its complaint categories.
+                            <?php if ($otherCategories): ?>
+                                <option value="other" <?php echo $currentPrimary === 'other' ? 'selected' : ''; ?>>Others</option>
                             <?php endif; ?>
+                        </select>
+                        <div class="form-text small">
+                            <?php echo $categoryLoadFailed ? 'Category data unavailable; please reload.' : 'Choose a common complaint category or select Others.'; ?>
                         </div>
                     </div>
+                    <div class="col-12" id="other-category-panel">
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold required" for="other_category_id">Select Other Complaint Category</label>
+                            <input class="form-control mb-2" type="search" id="other-category-search"
+                                   placeholder="Search categories..." aria-label="Search other complaint categories" autocomplete="off">
+                            <select class="form-select form-select-lg" name="other_category_id" id="other_category_id">
+                                <option value="">Select complaint category</option>
+                                <?php foreach ($otherCategories as $id => $categoryOption): ?>
+                                    <option value="<?php echo $id; ?>" <?php echo $currentOther === (string)$id ? 'selected' : ''; ?>>
+                                        <?php echo e($categoryOption['display_name']); ?>
+                                    </option>
+                                <?php endforeach; ?>
+                            </select>
+                            <div class="form-text small" id="other-category-count" aria-live="polite"><?php echo count($otherCategories); ?> categories found</div>
+                        </div>
+                    </div>
+                    <noscript><p class="small text-muted">If Others is selected, choose an original category in the second list. Search requires JavaScript.</p></noscript>
 
                     <!-- Single Complaint Description with Voice Input Button -->
                     <div class="col-12">
@@ -626,6 +759,7 @@ include __DIR__ . '/includes/header.php';
                         <div id="fileListPreview" class="mt-3"></div>
                     </div>
 
+                    <?php if ($requiresComplaintCaptcha): ?>
                     <!-- Captcha Section -->
                     <div class="col-lg-5">
                         <label class="form-label fw-semibold mb-2">Security Verification</label>
@@ -642,7 +776,8 @@ include __DIR__ . '/includes/header.php';
                                 <div class="form-text small">Case-insensitive verification.</div>
                             </div>
                         </div>
-                    </div>
+                    </div><?php endif; ?>
+</div>
                 </div>
             </div>
         </section>
@@ -711,14 +846,57 @@ include __DIR__ . '/includes/header.php';
     </div>
 </div>
 
-<script type="application/json" id="complaint-category-data"><?php echo json_encode(
-    $categoriesByDepartment,
-    JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT
-    | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE
-); ?></script>
+<script>
+(function () {
+    const primary = document.getElementById('complaint_category_id');
+    const panel = document.getElementById('other-category-panel');
+    const other = document.getElementById('other_category_id');
+    const search = document.getElementById('other-category-search');
+    const count = document.getElementById('other-category-count');
+    if (!primary || !panel || !other || !search || !count) return;
+    const all = Array.from(other.options).slice(1).map(option => option.cloneNode(true));
+    function filterCategories() {
+        const query = search.value.trim().toLowerCase();
+        const selected = other.value;
+        const matches = all.filter(option => option.textContent.toLowerCase().includes(query));
+        const placeholder = new Option('Select complaint category', '');
+        other.replaceChildren(placeholder);
+        matches.forEach(option => other.appendChild(option.cloneNode(true)));
+        // Preserve an existing choice even while searching for a different one.
+        if (selected && !matches.some(option => option.value === selected)) {
+            const previous = all.find(option => option.value === selected);
+            if (previous) other.appendChild(previous.cloneNode(true));
+        }
+        other.value = selected;
+        count.textContent = matches.length + ' categories found';
+    }
+    function syncCategoryMode() {
+        const showOther = primary.value === 'other';
+        panel.hidden = !showOther;
+        other.disabled = !showOther;
+        other.required = showOther;
+        search.disabled = !showOther;
+        if (!showOther) {
+            other.value = '';
+            search.value = '';
+            filterCategories();
+        }
+    }
+    primary.addEventListener('change', syncCategoryMode);
+    search.addEventListener('input', filterCategories);
+    primary.form.addEventListener('reset', function () {
+        setTimeout(function () {
+            search.value = '';
+            other.replaceChildren(new Option('Select complaint category', ''), ...all.map(option => option.cloneNode(true)));
+            syncCategoryMode();
+            count.textContent = all.length + ' categories found';
+        }, 0);
+    });
+    syncCategoryMode();
+})();
+</script>
 
-<script src="<?php echo e(url('assets/js/street-gps.js?v=20261124c')); ?>" defer></script>
 <script src="<?php echo e(url('assets/data/ward_boundaries.js?v=20261124')); ?>"></script>
-<script src="<?php echo e(url('assets/js/street-gps.js?v=20261124d')); ?>" defer></script>
+<script src="<?php echo e(url('assets/js/street-gps.js?v=20261205-locality')); ?>" defer></script>
 
 <?php include __DIR__ . '/includes/footer.php'; ?>

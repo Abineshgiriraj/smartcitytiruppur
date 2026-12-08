@@ -52,13 +52,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-$pageTitle = 'Employee Login';
+$loginLang = current_language();
+$loginCatalog = json_decode((string)file_get_contents(__DIR__ . '/../languages/employee-login.json'), true);
+$loginMessages = $loginCatalog[$loginLang] ?? [];
+$loginText = static fn(string $key): string => $loginMessages[$key] ?? $key;
+$pageTitle = $loginText('Employee Login');
 include __DIR__ . '/../includes/header.php';
 ?>
 <section class="page-banner">
     <div class="container text-center">
-        <h1 class="fw-bold">Employee Portal Login</h1>
-        <p class="mb-0 text-white-50">Authorized Tiruppur City Municipal Corporation Officers and Staff</p>
+        <h1 class="fw-bold"><?php echo e($loginText("Employee Portal Login")); ?></h1>
+        <p class="mb-0 text-white-50"><?php echo e($loginText("Authorized Tiruppur City Municipal Corporation Officers and Staff")); ?></p>
     </div>
 </section>
 
@@ -67,16 +71,16 @@ include __DIR__ . '/../includes/header.php';
         <div class="col-lg-5 col-md-8">
             <div class="card content-card border-0 shadow-sm p-4 p-md-5">
                 <div class="text-center mb-4">
-                    <img src="<?php echo e(url('assets/images/trippurlogo.png')); ?>" alt="Tiruppur Corporation" style="height: 60px;" class="mb-2">
-                    <h2 class="h4 fw-bold mb-1">Welcome Back</h2>
-                    <p class="text-muted small">Use your registered mobile number to sign in securely.</p>
+                    <img src="<?php echo e(url('assets/images/trippurlogo.png')); ?>" alt="<?php echo e($loginText("Tiruppur Corporation")); ?>" style="height: 60px;" class="mb-2">
+                    <h2 class="h4 fw-bold mb-1"><?php echo e($loginText("Welcome Back")); ?></h2>
+                    <p class="text-muted small"><?php echo e($loginText("Use your registered mobile number to sign in securely.")); ?></p>
                 </div>
 
                 <?php if ($errors): ?>
                     <div class="alert alert-danger py-2 mb-4" role="alert">
                         <ul class="mb-0 ps-3">
                             <?php foreach ($errors as $error): ?>
-                                <li><?php echo e($error); ?></li>
+                                <li><?php echo e($loginText($error)); ?></li>
                             <?php endforeach; ?>
                         </ul>
                     </div>
@@ -93,7 +97,7 @@ include __DIR__ . '/../includes/header.php';
                                 role="tab"
                                 aria-controls="password-pane"
                                 aria-selected="<?php echo $activeTab === 'password' ? 'true' : 'false'; ?>">
-                            <i class="bi bi-key-fill me-1"></i> Password Login
+                            <i class="bi bi-key-fill me-1"></i> <?php echo e($loginText("Password Login")); ?>
                         </button>
                     </li>
                     <li class="nav-item" role="presentation">
@@ -105,7 +109,7 @@ include __DIR__ . '/../includes/header.php';
                                 role="tab"
                                 aria-controls="otp-pane"
                                 aria-selected="<?php echo $activeTab === 'otp' ? 'true' : 'false'; ?>">
-                            <i class="bi bi-phone-fill me-1"></i> Mobile OTP
+                            <i class="bi bi-phone-fill me-1"></i> <?php echo e($loginText("Mobile OTP")); ?>
                         </button>
                     </li>
                 </ul>
@@ -122,14 +126,14 @@ include __DIR__ . '/../includes/header.php';
                             <input type="hidden" name="login_type" value="password">
 
                             <div class="mb-3">
-                                <label class="form-label fw-semibold">Email or Mobile Number</label>
+                                <label class="form-label fw-semibold"><?php echo e($loginText("Email or Mobile Number")); ?></label>
                                 <div class="input-group">
                                     <span class="input-group-text bg-white"><i class="bi bi-envelope text-muted"></i></span>
                                     <input class="form-control form-control-lg"
                                            type="text"
                                            name="email"
                                            value="<?php echo e($emailVal); ?>"
-                                           placeholder="Email address or registered mobile number"
+                                           placeholder="<?php echo e($loginText("Email address or registered mobile number")); ?>"
                                            required
                                            autofocus>
                                 </div>
@@ -137,8 +141,8 @@ include __DIR__ . '/../includes/header.php';
 
                             <div class="mb-3">
                                 <div class="d-flex justify-content-between align-items-center mb-1">
-                                    <label class="form-label fw-semibold mb-0">Password</label>
-                                    <a href="<?php echo e(url('employee/forgot-password.php')); ?>" class="small text-decoration-none">Forgot password?</a>
+                                    <label class="form-label fw-semibold mb-0"><?php echo e($loginText("Password")); ?></label>
+                                    <a href="<?php echo e(url('employee/forgot-password.php')); ?>" class="small text-decoration-none"><?php echo e($loginText("Forgot password?")); ?></a>
                                 </div>
                                 <div class="input-group">
                                     <span class="input-group-text bg-white"><i class="bi bi-lock text-muted"></i></span>
@@ -148,14 +152,14 @@ include __DIR__ . '/../includes/header.php';
                                            id="passwordInput"
                                            placeholder="••••••••"
                                            required>
-                                    <button class="btn btn-outline-secondary" type="button" id="togglePasswordBtn" title="Toggle password visibility">
+                                    <button class="btn btn-outline-secondary" type="button" id="togglePasswordBtn" title="<?php echo e($loginText("Toggle password visibility")); ?>">
                                         <i class="bi bi-eye" id="togglePasswordIcon"></i>
                                     </button>
                                 </div>
                             </div>
 
                             <button class="btn btn-primary btn-lg w-100 fw-semibold mt-2" type="submit">
-                                <i class="bi bi-box-arrow-in-right me-1"></i> Login with Password
+                                <i class="bi bi-box-arrow-in-right me-1"></i> <?php echo e($loginText("Login with Password")); ?>
                             </button>
                         </form>
                     </div>
@@ -171,7 +175,7 @@ include __DIR__ . '/../includes/header.php';
                             <input type="hidden" name="login_type" value="otp">
 
                             <div class="mb-3">
-                                <label class="form-label fw-semibold">Registered Mobile Number</label>
+                                <label class="form-label fw-semibold"><?php echo e($loginText("Registered Mobile Number")); ?></label>
                                 <div class="input-group">
                                     <span class="input-group-text bg-white fw-semibold text-muted">+91</span>
                                     <input class="form-control form-control-lg"
@@ -179,24 +183,24 @@ include __DIR__ . '/../includes/header.php';
                                            name="mobile_no"
                                            id="loginMobileInput"
                                            value="<?php echo e($mobileVal); ?>"
-                                           placeholder="Enter 10-digit mobile"
+                                           placeholder="<?php echo e($loginText("Enter 10-digit mobile")); ?>"
                                            maxlength="10"
                                            pattern="[6-9][0-9]{9}"
                                            required>
                                     <button class="btn btn-outline-primary fw-semibold px-3"
                                             type="button"
                                             id="btnSendLoginOtp">
-                                        Send OTP
+                                        <?php echo e($loginText('Send OTP')); ?>
                                     </button>
                                 </div>
-                                <div class="form-text small">Use the mobile number registered in the municipal officer directory. OTP is displayed only in local test mode.</div>
+                                <div class="form-text small"><?php echo e($loginText("Use the mobile number registered in the municipal officer directory. OTP is displayed only in local test mode.")); ?></div>
                             </div>
 
                             <!-- Live Feedback / OTP status box -->
                             <div id="otpFeedbackBox" class="alert d-none py-2 px-3 small mb-3"></div>
 
                             <div class="mb-4">
-                                <label class="form-label fw-semibold">Enter 6-Digit OTP</label>
+                                <label class="form-label fw-semibold"><?php echo e($loginText("Enter 6-Digit OTP")); ?></label>
                                 <div class="input-group">
                                     <span class="input-group-text bg-white"><i class="bi bi-shield-lock text-muted"></i></span>
                                     <input class="form-control form-control-lg text-center fw-bold fs-4"
@@ -212,20 +216,20 @@ include __DIR__ . '/../includes/header.php';
                                 </div>
                                 <div class="d-flex justify-content-between align-items-center mt-1">
                                     <span class="form-text small" id="otpTimerText"></span>
-                                    <a href="javascript:void(0)" class="small text-decoration-none d-none" id="resendOtpLink">Resend OTP</a>
+                                    <a href="javascript:void(0)" class="small text-decoration-none d-none" id="resendOtpLink"><?php echo e($loginText("Resend OTP")); ?></a>
                                 </div>
                             </div>
 
                             <button class="btn btn-success btn-lg w-100 fw-semibold" type="submit" id="btnLoginWithOtp">
-                                <i class="bi bi-shield-check me-1"></i> Verify &amp; Login
+                                <i class="bi bi-shield-check me-1"></i> <?php echo e($loginText("Verify & Login")); ?>
                             </button>
                         </form>
                     </div>
                 </div>
 
                 <div class="border-top pt-3 mt-4 text-center">
-                    <span class="text-muted small">Need help accessing your portal?</span><br>
-                    <a href="<?php echo e(url('contact.php')); ?>" class="small text-decoration-none">Contact System Administrator</a>
+                    <span class="text-muted small"><?php echo e($loginText("Need help accessing your portal?")); ?></span><br>
+                    <a href="<?php echo e(url('contact.php')); ?>" class="small text-decoration-none"><?php echo e($loginText("Contact System Administrator")); ?></a>
                 </div>
             </div>
         </div>
@@ -234,6 +238,8 @@ include __DIR__ . '/../includes/header.php';
 
 <script>
 document.addEventListener('DOMContentLoaded', function () {
+    const loginMessages = <?php echo json_encode((object)$loginMessages, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE); ?>;
+    const tr = key => Object.prototype.hasOwnProperty.call(loginMessages, key) ? loginMessages[key] : key;
     // 1. Password Visibility Toggle
     const toggleBtn = document.getElementById('togglePasswordBtn');
     const pwdInput = document.getElementById('passwordInput');
@@ -258,11 +264,17 @@ document.addEventListener('DOMContentLoaded', function () {
     function showFeedback(message, isSuccess, devOtp) {
         if (!feedbackBox) return;
         feedbackBox.className = 'alert ' + (isSuccess ? 'alert-success' : 'alert-danger') + ' py-2 px-3 small mb-3';
-        let html = message;
+        feedbackBox.textContent = tr(devOtp ? 'Local testing OTP generated.' : message);
         if (devOtp) {
-            html += '<div class="mt-1 fw-bold text-primary"><i class="bi bi-info-circle me-1"></i>Development OTP: <span class="badge bg-primary fs-6">' + devOtp + '</span> (Auto-filled)</div>';
+            const detail = document.createElement('div');
+            detail.className = 'mt-1 fw-bold text-primary';
+            detail.textContent = tr('Development OTP:') + ' ';
+            const badge = document.createElement('span');
+            badge.className = 'badge bg-primary fs-6';
+            badge.textContent = String(devOtp);
+            detail.append(badge, ' ' + tr('(Auto-filled)'));
+            feedbackBox.append(detail);
         }
-        feedbackBox.innerHTML = html;
         feedbackBox.classList.remove('d-none');
     }
 
@@ -275,7 +287,7 @@ document.addEventListener('DOMContentLoaded', function () {
         countdownInterval = setInterval(function () {
             remaining--;
             if (timerText) {
-                timerText.textContent = remaining > 0 ? ('Resend available in ' + remaining + 's') : '';
+                timerText.textContent = remaining > 0 ? tr('Resend available in {seconds} seconds').replace('{seconds}', String(remaining)) : '';
             }
             if (remaining <= 0) {
                 clearInterval(countdownInterval);
@@ -304,7 +316,7 @@ document.addEventListener('DOMContentLoaded', function () {
         form.append('csrf_token', token);
 
         sendBtn.disabled = true;
-        sendBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Sending...';
+        sendBtn.textContent = tr('Sending...');
 
         try {
             const baseUrl = window.APP_BASE_URL || '<?php echo rtrim(BASE_URL, "/"); ?>';
@@ -329,7 +341,7 @@ document.addEventListener('DOMContentLoaded', function () {
             showFeedback('Network error while requesting OTP. Please try again.', false);
             sendBtn.disabled = false;
         } finally {
-            sendBtn.innerHTML = 'Send OTP';
+            sendBtn.textContent = tr('Send OTP');
         }
     }
 
