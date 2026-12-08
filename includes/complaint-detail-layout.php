@@ -62,6 +62,36 @@ $detailMilestoneMessages=[
     'Rejected'=>'Complaint rejected.',
     'Reopened'=>'Complaint reopened for further action.',
 ];
+// Move audience-authorized officer photographs into the shared attachment gallery.
+$closureAttachments = $closureAttachments ?? [];
+$detailEvidenceByHistory = $detailEvidenceByHistory ?? [];
+$gallerySeen = [];
+foreach ($closureAttachments as $file) {
+    if (empty($file['is_remote']) && !empty($file['id'])) $gallerySeen[(int)$file['id']] = true;
+}
+$galleryStatuses = [];
+foreach ($detailPublicHistory as $event) {
+    $galleryStatuses[(int)($event['id']??0)] = (string)($event['new_status']??'');
+}
+foreach ($detailEvidenceByHistory as $historyId=>$files) {
+    $remaining = [];
+    $status = $galleryStatuses[(int)$historyId]??'';
+    foreach ($files as $file) {
+        $id = (int)($file['id']??0);
+        if (!$detailIsStaff && empty($file['public'])) continue;
+        if ((int)($file['complaint_id']??0)!==(int)$complaint['id']) continue;
+        $photo = in_array(strtolower((string)($file['mime_type']??'')), ['image/jpeg','image/png','image/gif','image/webp'], true);
+        if (!$photo || $id<=0) { $remaining[]=$file; continue; }
+        if (!isset($gallerySeen[$id])) {
+            $file['gallery_label'] = in_array(strtolower($status), ['closed','resolved'], true)
+                ? 'Closure evidence' : 'Officer evidence'.($status!==''?' · '.$status:'');
+            $closureAttachments[]=$file;
+            $gallerySeen[$id]=true;
+        }
+    }
+    if ($remaining) $detailEvidenceByHistory[$historyId]=$remaining;
+    else unset($detailEvidenceByHistory[$historyId]);
+}
 $detailRemarkEntries=[];
 foreach (array_reverse($detailPublicHistory) as $event) {
     $hasRemark=!empty($event['is_actual_remark']) && trim((string)($event['remarks']??''))!==''
@@ -202,6 +232,7 @@ $detailFileSize = static function ($bytes): string {
                   <img src="<?php echo e($inlineUrl); ?>" alt="<?php echo e($fileName); ?>" loading="lazy">
                 </a>
                 <figcaption class="scd-user-photo-caption">
+                   <?php if (!empty($attachment['gallery_label'])): ?><small><?= e($attachment['gallery_label']) ?></small><?php endif; ?>
                   <?php if ($isStaffOnlyDoc): ?><small>Staff only</small><?php endif; ?>
                   <a href="<?php echo e($downloadUrl); ?>" class="scd-file-download" title="Download attachment" aria-label="Download <?php echo e($fileName); ?>" download>
                     <i class="bi bi-download" aria-hidden="true"></i>
@@ -250,7 +281,7 @@ $detailFileSize = static function ($bytes): string {
         .scd .scd-user-gallery>.scd-file{grid-column:1/-1}
         .scd .scd-closure-gallery .scd-user-gallery{grid-template-columns:minmax(0,1fr);gap:14px}
         .scd .scd-closure-gallery .scd-user-photo{max-width:none;width:100%}
-        .scd .scd-closure-gallery .scd-user-photo-link img{max-height:380px;object-fit:contain}
+        .scd .scd-closure-gallery .scd-user-photo-link img{display:block;width:100%;height:auto;max-height:420px;object-fit:contain}
         .scd .scd-closure-gallery .scd-user-photo-link{padding:5px}
         @media print{.scd .scd-closure-gallery .scd-user-photo{break-inside:avoid}}
       </style>
@@ -386,14 +417,16 @@ $detailFileSize = static function ($bytes): string {
           <?php if (!empty($complaint['closed_at'])): ?><div><dt>Closed on</dt><dd><?= e($detailDate($complaint['closed_at'])) ?></dd></div><?php endif; ?>
         </dl>
       </section>
-      <?php if ($closureAttachments): ?>
       <section class="scd-panel scd-closure-gallery" aria-labelledby="scd-closure-evidence-title">
         <div class="scd-section-title"><span class="scd-section-icon"><i class="bi bi-check2-circle"></i></span><div><h2 id="scd-closure-evidence-title">Closed Attachments</h2></div>
           <span class="scd-count"><?php echo count($closureAttachments); ?> file<?php echo count($closureAttachments)===1?'':'s'; ?></span>
         </div>
-        <?php $renderAttachmentCards($closureAttachments, true); ?>
+        <?php if ($closureAttachments): ?>
+          <?php $renderAttachmentCards($closureAttachments, true); ?>
+        <?php else: ?>
+          <div class="scd-compact-empty"><i class="bi bi-paperclip"></i> No attachments uploaded</div>
+        <?php endif; ?>
       </section>
-      <?php endif; ?>
 
       <section class="scd-panel" aria-labelledby="scd-officer-remarks-title">
         <div class="scd-section-title"><span class="scd-section-icon"><i class="bi bi-chat-left-text"></i></span><div><h2 id="scd-officer-remarks-title"><?= $detailIsStaff?'Officer Remarks':'Latest Update' ?></h2></div></div>
