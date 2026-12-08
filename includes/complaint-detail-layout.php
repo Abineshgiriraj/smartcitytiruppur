@@ -115,6 +115,30 @@ $detailFileSize = static function ($bytes): string {
     return number_format($num/1024,1).' KB';
 };
 ?>
+<style id="smartcity-complaint-view-readability-20261208">
+.scd.scd {font-size:17px;line-height:1.6}
+.scd.scd .scd-section-title h2 {font-size:22px;line-height:1.35;overflow-wrap:anywhere}
+.scd.scd .scd-section-title small,.scd.scd .scd-overline {font-size:13px}
+.scd.scd .scd-details dt {font-size:15px;line-height:1.45}
+.scd.scd .scd-details dd {font-size:16px;line-height:1.5;overflow-wrap:anywhere}
+.scd.scd .scd-officer-profile strong,.scd.scd .scd-remark-officer {font-size:21px;font-weight:750;line-height:1.4;overflow-wrap:anywhere}
+.scd.scd .scd-officer-profile span:not(.scd-officer-avatar) {font-size:15px}
+.scd.scd .scd-event-top strong {font-size:18px;line-height:1.4}
+.scd.scd .scd-description,.scd.scd .scd-event-remarks,.scd.scd .scd-compact-empty,.scd.scd .scd-feedback-existing p {font-size:17px;line-height:1.65;overflow-wrap:anywhere}
+.scd.scd .scd-event-top time,.scd.scd .scd-remark-meta,.scd.scd .scd-file-text small,.scd.scd .scd-count {font-size:14px;line-height:1.5}
+.scd.scd .scd-summary strong,.scd.scd .scd-hero-meta strong,.scd.scd .scd-file-text strong {font-size:16px;line-height:1.45;overflow-wrap:anywhere}
+.scd.scd .scd-summary small,.scd.scd .scd-hero-meta small {font-size:14px}
+.scd.scd .scd-status {font-size:16px}
+.scd.scd .scd-closure-gallery .scd-user-gallery {display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
+.scd.scd .scd-closure-gallery .scd-user-photo {width:100%;max-width:none;min-width:0}
+.scd.scd .scd-closure-gallery .scd-user-photo-link {display:block;width:100%;padding:5px;box-sizing:border-box;cursor:zoom-in}
+.scd.scd .scd-closure-gallery .scd-user-photo-link img {display:block;width:100%;height:auto;max-height:420px;object-fit:contain}
+.scd.scd .scd-user-photo-caption small {font-size:14px;overflow-wrap:anywhere}
+.scd.scd .scd-event-top {flex-wrap:wrap;gap:4px 12px}
+.scd.scd .scd-details>div {min-width:0}
+@media(max-width:575px){.scd.scd .scd-section-title h2{font-size:20px}.scd.scd .scd-officer-profile strong,.scd.scd .scd-remark-officer{font-size:19px}}
+@media print{.scd.scd .scd-closure-gallery .scd-user-photo{break-inside:avoid}}
+</style>
 <article class="scd scd-<?php echo $detailIsStaff?'staff':'public'; ?>" aria-labelledby="scd-title">
   <div class="scd-toolbar no-print">
     <a class="scd-back" href="<?php echo e($detailBackUrl); ?>"><i class="bi bi-arrow-left" aria-hidden="true"></i><span><?php echo $detailIsStaff?'Back to complaints':'Back to tracking'; ?></span></a>
