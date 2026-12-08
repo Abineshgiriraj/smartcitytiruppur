@@ -118,7 +118,7 @@ $replacementLabel=static fn(array $o):string=>$o['officer_name'].' — '.$o['des
 <small class="text-muted">Tick at least two officers. No Ctrl key required.</small>
 </div>
 <?php if(!$replacementOptions):?><div class="alert alert-warning mt-2 mb-0">No active officers with an active officer login are available.</div><?php endif;?>
-<small class="d-block text-muted mt-2">The preview checks whether each selected officer is authorized for the complaint's department, category, ward and escalation stage.</small>
+<small class="d-block text-muted mt-2">Manual handover accepts any independently authorized officer for the current complaint. It does not change future automatic routing. The preview checks department, category, ward and escalation stage.</small>
 </div>
 <div class="col-12" id="filter-box"><div class="row g-2">
 <?php foreach(['department_id'=>['departments','department_name','Department'],'category_id'=>['complaint_categories','category_name','Category'],
@@ -146,7 +146,11 @@ $values=handover_query($pdo,"SELECT id,{$meta[1]} AS label FROM {$meta[0]} WHERE
 <div class="table-responsive"><table class="table table-hover align-middle"><thead><tr><th>Reference</th><th>Status</th><th>Stage</th><th>Original deadline</th><th>Replacement / issue</th></tr></thead><tbody>
 <?php foreach($plan['items'] as $i):?><tr><td><?=e($i['complaint']['reference_no'])?></td><td><?=e($i['complaint']['status'])?></td>
 <td><?=e(isset($i['context']['stage'])?($i['context']['intake']?'Intake':$i['context']['stage']):'Review')?></td>
-<td><?=e($i['complaint']['due_at']??'Not set')?></td><td><?php if($i['target']):?><span class="text-success fw-semibold"><?=e($i['target']['name'].' (#'.$i['target']['id'].')')?></span><?php else:?><span class="text-danger"><?=e($i['error'])?></span><?php endif;?></td></tr><?php endforeach;?></tbody></table></div>
+<td><?=e($i['complaint']['due_at']??'Not set')?></td><td><?php if($i['target']):?><span class="text-success fw-semibold"><?=e($i['target']['name'].' (#'.$i['target']['id'].')')?></span><?php else:?><div class="text-danger"><?=e($i['error'])?></div>
+<?php if(!empty($i['alternatives'])):?><div class="mt-2 small text-success fw-semibold">Eligible alternatives:</div>
+<?php foreach($i['alternatives'] as $alt):?><div class="small"><?=e($alt['name'].' (#'.$alt['id'].')')?></div><?php endforeach;?>
+<?php else:?><div class="small text-muted mt-2">No verified alternative found for this complaint.</div><?php endif;?>
+<?php endif;?></td></tr><?php endforeach;?></tbody></table></div>
 <?php if($plan['routing']):?><h3 class="h6 mt-3">Future exact routing changes</h3><div class="table-responsive"><table class="table table-sm"><thead><tr><th>Rule ID</th><th>Category / ward / stage IDs</th><th>Replacement</th></tr></thead><tbody>
 <?php foreach($plan['routing'] as $r):?><tr><td><?=(int)$r['rule']['id']?></td><td><?=e($r['rule']['category_id'].' / '.$r['rule']['ward_id'].' / '.$r['rule']['stage_no'])?></td><td><?=e($r['target']?$r['target']['name']:'Blocked')?></td></tr><?php endforeach;?></tbody></table></div><?php endif;?>
 <?php if(!$plan['blocked']&&!$plan['issues']):?><form method="post" class="mt-3"><?=csrf_field()?>

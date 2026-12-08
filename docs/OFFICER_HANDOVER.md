@@ -20,3 +20,5 @@ Local test matrix (use a disposable clone, not production):
 - Verify all routing paths, public status milestones and reports before deploying. PHP lint is not a substitute for database integration tests.
  
 No automatic reassignment of historical closed complaints, no automatic movement to a new department, no production deployment or database data changes from this commit.
+
+Manual single/multiple handovers may choose an independently authorized same-stage officer even if the automatic exact allocation rule names someone else. They do not change the existing future routing rule unless the separately reviewed departure workflow replaces it. Preview explains missing mappings, stage mismatch, revoked authority and active-login restrictions, and lists available alternatives. The final confirmation repeats all authority checks.
