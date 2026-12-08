@@ -135,10 +135,9 @@ if ($searched) {
                 if (!$policy) continue;
                 for ($level=1;$level<=(int)$policy['stage_count'];$level++) {
                     $step = pdf_policy_stage($policy,$level);
-                    if (!$step || !pdf_policy_role_matches((string)$step['role_label'],(string)$person['designation'])) continue;
-                    $rows[$i]['title_stages'][] = $level;
-                    if (isset($approvalPairs[$level][$id])
-                        && officer_stage_authorized($pdo,$categoryId,$level,$id,$departmentId,$wardId)) {
+                    if (!$step) continue;
+                    if (pdf_policy_role_matches((string)$step['role_label'],(string)$person['designation'])) $rows[$i]['title_stages'][] = $level;
+                    if (officer_stage_authorized($pdo,$categoryId,$level,$id,$departmentId,$wardId)) {
                         $rows[$i]['authorized_stages'][] = $level;
                     }
                 }
@@ -147,26 +146,32 @@ if ($searched) {
                 for ($level=1;$level<=(int)$policy['stage_count'];$level++) {
                     $step = pdf_policy_stage($policy,$level);
                     $authorized = [];
-                    foreach ($rows as $person) {
-                        if (in_array($level,$person['authorized_stages'],true)) {
-                            $authorized[(int)$person['id']] = (string)$person['officer_name'];
-                        }
+                    if (isset($presentTables['officer_stage_approvals']) && pdf_policy_routing_ready($pdo,$categoryId)
+                        && pdf_stage1_quarantined_reason($categoryId)===null) {
+                        foreach(pdf_routing_candidates($pdo,$categoryId,$level,$departmentId,$wardId) as $person)
+                            $authorized[(int)$person['id']]=(string)$person['officer_name'];
                     }
                     $exactRule = $exact[$level] ?? null;
                     $chosenId = $exactRule ? (int)$exactRule['officer_id'] : null;
                     if (!isset($presentTables['officer_stage_approvals'])) {
                         $outcome = 'BLOCKED: officer approval table missing';
+                    } elseif (pdf_stage1_quarantined_reason($categoryId)!==null) {
+                        $outcome='BLOCKED: category quarantined';
+                        $authorized=[];
+                    } elseif (!pdf_policy_routing_ready($pdo,$categoryId)) {
+                        $outcome='BLOCKED: policy not routing-ready';
                     } elseif ($exactRule) {
-                        $ok = isset($authorized[$chosenId])
-                            && (int)$exactRule['escalation_days'] === (int)$step['period_days'];
-                        $outcome = $ok ? 'READY: approved exact officer'
-                            : 'BLOCKED: exact rule has wrong officer, scope or SLA';
+                        $ok=officer_stage_authorized($pdo,$categoryId,$level,$chosenId,$departmentId,$wardId)
+                            && (int)$exactRule['escalation_days']===(int)$step['period_days'];
+                        if($ok){
+                            $q=$pdo->prepare('SELECT officer_name FROM officers WHERE id=?');$q->execute([$chosenId]);
+                            $authorized[$chosenId]=(string)$q->fetchColumn();
+                        }
+                        $outcome=$ok?'READY: authorized exact officer':'BLOCKED: exact rule has wrong officer, scope or SLA';
                     } elseif (!$authorized) {
-                        $outcome = 'BLOCKED: no approved officer';
-                    } elseif (count($authorized) === 1) {
-                        $outcome = 'Eligible officer; no exact ward rule';
+                        $outcome='BLOCKED: no authorized mapped officer';
                     } else {
-                        $outcome = 'BLOCKED: multiple approved officers need exact rule';
+                        $outcome=count($authorized)===1?'READY: one eligible mapped officer':'Eligible mapped officers; routing engine selects by ward and workload';
                     }
                     $stageRows[] = [
                         'level'=>$level, 'role'=>$step['role_label'],
@@ -277,7 +282,7 @@ include __DIR__ . '/../includes/employee-header.php';
       <thead><tr>
         <th>#</th><th>Employee Name</th><th>Mobile No</th><th>Mapped Wards</th>
         <th>Recorded Designation</th><th>Legacy Priority</th>
-        <th>PDF Role Match</th><th>Official Stage Approval</th><th>Ward Check</th>
+        <th>PDF Role Match</th><th>Routing Eligibility</th><th>Ward Check</th>
       </tr></thead>
       <tbody>
         <?php if (!$rows): ?><tr><td colspan="9" class="text-muted py-4">
@@ -305,7 +310,7 @@ include __DIR__ . '/../includes/employee-header.php';
               : ($titleStages ? 'PDF stage '.e(implode(', ',$titleStages)) : 'No exact title match'); ?></td>
             <td>
               <?php if ($approvedStages): ?>
-                <span class="badge text-bg-success">Approved: <?php echo e(implode(', ',$approvedStages)); ?></span>
+                <span class="badge text-bg-success">Eligible: <?php echo e(implode(', ',$approvedStages)); ?></span>
               <?php else: ?>
                 <span class="badge text-bg-warning">Not authorized</span>
               <?php endif; ?>
@@ -331,13 +336,12 @@ include __DIR__ . '/../includes/employee-header.php';
   <?php endif; ?>
   <?php if ($rows && !array_filter($rows,static fn(array $p):bool => (int)$p['ward_match']===1)): ?>
   <div class="alert alert-warning mt-3 mb-0">
-    None of these employee records explicitly maps to the selected ward. Check the old ICTS
-    page's Ward 53 / Ward 57 mismatch before any approval or assignment.
+    None of these employee records explicitly maps to the selected ward. Verify actual ward responsibilities before any approval or assignment.
   </div>
   <?php endif; ?>
 </div>
 <div class="card p-4 mb-4">
-  <h2 class="admin-panel-heading">Approved PDF escalation chain</h2>
+  <h2 class="admin-panel-heading">PDF escalation routing readiness</h2>
   <p class="text-muted small">These are PDF stages, not the old site's priority numbers. No stage or employee is approved by viewing this page.</p>
   <div class="table-responsive">
     <table class="table align-middle">

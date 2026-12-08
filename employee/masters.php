@@ -53,6 +53,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $name = trim($_POST['officer_name'] ?? '');
             $linkedUserId = (int)($_POST['user_id'] ?? 0);
             if ($name === '') throw new RuntimeException('Officer name is required.');
+            if (trim((string)($_POST['designation'] ?? '')) === '') throw new RuntimeException('Officer designation is required.');
+            $pdo->beginTransaction();
+            if ($linkedUserId > 0) {
+                $check=$pdo->prepare("SELECT id FROM users WHERE id=? AND is_active=1 AND role IN ('Officer','Field Officer') FOR UPDATE");
+                $check->execute([$linkedUserId]);
+                if (!$check->fetchColumn()) throw new RuntimeException('Select an active personal officer login.');
+                $check=$pdo->prepare('SELECT id FROM officers WHERE user_id=? LIMIT 1');
+                $check->execute([$linkedUserId]);
+                if ($check->fetchColumn()) throw new RuntimeException('This login is already linked to an officer. Review the existing record.');
+            }
             $pdo->prepare(
                 'INSERT INTO officers (user_id, officer_name, designation, mobile_no, email, is_active)
                  VALUES (?, ?, ?, ?, ?, 1)'
@@ -63,30 +73,41 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 normalize_mobile($_POST['mobile_no'] ?? '') ?: null,
                 trim($_POST['email'] ?? '') ?: null,
             ]);
+            $pdo->commit();
         } elseif ($action === 'map_officer') {
             $officerId = (int)($_POST['officer_id'] ?? 0);
             $departmentId = (int)($_POST['department_id'] ?? 0);
             $categoryId = (int)($_POST['category_id'] ?? 0);
             $wardId = (int)($_POST['ward_id'] ?? 0);
 
-            if ($officerId <= 0) throw new RuntimeException('Select an officer.');
-
-            if ($departmentId > 0) {
-                $pdo->prepare('INSERT IGNORE INTO officer_department_map (officer_id, department_id) VALUES (?, ?)')
-                    ->execute([$officerId, $departmentId]);
+            if ($officerId <= 0 || min($departmentId,$categoryId,$wardId)<0) throw new RuntimeException('Select valid officer responsibilities.');
+            if (!$departmentId && !$categoryId && !$wardId) throw new RuntimeException('Select at least one department, category or ward.');
+            $pdo->beginTransaction();
+            $q=$pdo->prepare("SELECT id,officer_name,designation FROM officers WHERE id=? AND is_active=1 AND TRIM(COALESCE(officer_name,''))<>'' FOR UPDATE");
+            $q->execute([$officerId]);$person=$q->fetch(PDO::FETCH_ASSOC);
+            if (!$person || officer_stage_is_test_or_operator($officerId,(string)$person['officer_name']))
+                throw new RuntimeException('Select an active, named operational officer.');
+            if ($categoryId) {
+                $q=$pdo->prepare('SELECT c.department_id FROM complaint_categories c JOIN departments d ON d.id=c.department_id AND d.is_active=1 WHERE c.id=? AND c.is_active=1');
+                $q->execute([$categoryId]);$actual=(int)$q->fetchColumn();
+                if (!$actual || ($departmentId && $departmentId!==$actual)) throw new RuntimeException('Category must belong to the selected active department.');
+                $departmentId=$actual;
             }
-            if ($categoryId > 0) {
-                $pdo->prepare('INSERT IGNORE INTO officer_category_map (officer_id, category_id) VALUES (?, ?)')
-                    ->execute([$officerId, $categoryId]);
+            if ($departmentId) {
+                $q=$pdo->prepare('SELECT id FROM departments WHERE id=? AND is_active=1');$q->execute([$departmentId]);
+                if (!$q->fetchColumn()) throw new RuntimeException('Department is inactive or missing.');
             }
-            if ($wardId > 0) {
-                $pdo->prepare('INSERT IGNORE INTO officer_ward_map (officer_id, ward_id) VALUES (?, ?)')
-                    ->execute([$officerId, $wardId]);
+            if ($wardId) {
+                $q=$pdo->prepare('SELECT w.id FROM wards w JOIN zones z ON z.id=w.zone_id AND z.is_active=1 WHERE w.id=? AND w.is_active=1');$q->execute([$wardId]);
+                if (!$q->fetchColumn()) throw new RuntimeException('Ward or zone is inactive or missing.');
             }
-
-            if ($departmentId <= 0 && $categoryId <= 0 && $wardId <= 0) {
-                throw new RuntimeException('Select at least one department, category or ward mapping.');
+            foreach (['officer_department_map'=>['department_id',$departmentId],
+                      'officer_category_map'=>['category_id',$categoryId],
+                      'officer_ward_map'=>['ward_id',$wardId]] as $table=>[$column,$value]) {
+                if ($value>0) $pdo->prepare("INSERT INTO {$table} (officer_id,{$column}) VALUES (?,?) ON DUPLICATE KEY UPDATE officer_id=VALUES(officer_id)")->execute([$officerId,$value]);
             }
+            $pdo->commit();
+            audit_log((int)$user['id'],'officer_mapping_added','officer',$officerId,['department_id'=>$departmentId,'category_id'=>$categoryId,'ward_id'=>$wardId]);
         } elseif ($action === 'save_allocation') {
             $departmentId = (int)($_POST['department_id'] ?? 0);
             $categoryId = (int)($_POST['category_id'] ?? 0);
@@ -227,6 +248,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $allowedTables = ['departments','complaint_categories','zones','wards','streets','officers','department_allocations'];
 
             if (!in_array($table, $allowedTables, true) || $id <= 0) throw new RuntimeException('Invalid record.');
+            if ($table==='officers') throw new RuntimeException('Use Officer & Complaint Transfer for departure. Direct officer status toggles are disabled.');
             $pdo->exec("UPDATE `$table` SET is_active = IF(is_active = 1, 0, 1) WHERE id = " . $id);
         } else {
             throw new RuntimeException('Invalid master action.');
@@ -258,25 +280,28 @@ $streets = db()->query(
      JOIN zones z ON z.id = w.zone_id
      ORDER BY s.street_name LIMIT 1000'
 )->fetchAll();
-$officers = db()->query('SELECT * FROM officers ORDER BY officer_name')->fetchAll();
-$employeeUsers = db()->query("SELECT id, full_name, role FROM users WHERE is_active = 1 ORDER BY full_name")->fetchAll();
-
-$mappings = db()->query(
-    "SELECT o.officer_name,
-            GROUP_CONCAT(DISTINCT d.department_name ORDER BY d.department_name SEPARATOR ', ') AS departments,
-            GROUP_CONCAT(DISTINCT cc.category_name ORDER BY cc.category_name SEPARATOR ', ') AS categories,
-            GROUP_CONCAT(DISTINCT CONCAT('Z', z.zone_no, '-W', w.ward_no) ORDER BY z.zone_no, w.ward_no SEPARATOR ', ') AS wards
-     FROM officers o
-     LEFT JOIN officer_department_map odm ON odm.officer_id = o.id
-     LEFT JOIN departments d ON d.id = odm.department_id
-     LEFT JOIN officer_category_map ocm ON ocm.officer_id = o.id
-     LEFT JOIN complaint_categories cc ON cc.id = ocm.category_id
-     LEFT JOIN officer_ward_map owm ON owm.officer_id = o.id
-     LEFT JOIN wards w ON w.id = owm.ward_id
-     LEFT JOIN zones z ON z.id = w.zone_id
-     GROUP BY o.id
-     ORDER BY o.officer_name"
-)->fetchAll();
+$officers = [];$employeeUsers=[];$mappings=[];
+if (in_array($section,['officers','mappings','allocations'],true)) {
+    $officers=db()->query("SELECT * FROM officers WHERE is_active=1 AND TRIM(COALESCE(officer_name,''))<>'' ORDER BY officer_name,id")->fetchAll();
+}
+if ($section==='officers') {
+    $employeeUsers=db()->query("SELECT u.id,u.full_name,u.role FROM users u WHERE u.is_active=1
+        AND u.role IN ('Officer','Field Officer') AND NOT EXISTS(SELECT 1 FROM officers o WHERE o.user_id=u.id)
+        ORDER BY u.full_name,u.id")->fetchAll();
+}
+if ($section==='mappings') {
+    $mappings=db()->query("SELECT o.id,o.officer_name,o.designation,
+        (SELECT GROUP_CONCAT(DISTINCT d.department_name ORDER BY d.department_name SEPARATOR ', ')
+            FROM officer_department_map m JOIN departments d ON d.id=m.department_id WHERE m.officer_id=o.id) departments,
+        (SELECT GROUP_CONCAT(DISTINCT c.category_name ORDER BY c.category_name SEPARATOR ', ')
+            FROM officer_category_map m JOIN complaint_categories c ON c.id=m.category_id WHERE m.officer_id=o.id) categories,
+        (SELECT GROUP_CONCAT(DISTINCT CONCAT('Z',z.zone_no,'-W',w.ward_no) ORDER BY z.zone_no,w.ward_no SEPARATOR ', ')
+            FROM officer_ward_map m JOIN wards w ON w.id=m.ward_id JOIN zones z ON z.id=w.zone_id WHERE m.officer_id=o.id) wards,
+        (SELECT COUNT(*) FROM complaints c WHERE c.assigned_officer_id=o.id AND c.is_deleted=0 AND c.status NOT IN ('Resolved','Closed','Rejected')) pending,
+        EXISTS(SELECT 1 FROM users u WHERE u.id=o.user_id AND u.is_active=1 AND u.role IN ('Officer','Field Officer')) login_ready
+        FROM officers o WHERE o.is_active=1 AND TRIM(COALESCE(o.officer_name,''))<>'' ORDER BY o.officer_name,o.id")->fetchAll();
+}
+$officerLabel=static fn(array $row):string=>trim((string)$row['officer_name']).' — '.(trim((string)($row['designation']??''))?:'Designation missing').' (#'.$row['id'].')';
 
 $allocFilterDept = (int)($_GET['filter_dept'] ?? 0);
 $allocFilterZone = (int)($_GET['filter_zone'] ?? 0);
@@ -364,9 +389,37 @@ include __DIR__ . '/../includes/employee-header.php';
 <?php elseif ($section === 'streets'): ?>
 <div class="row g-4"><div class="col-lg-4"><form method="post" class="card content-card p-4"><?php echo csrf_field(); ?><input type="hidden" name="action" value="add_street"><h2 class="h5 fw-bold">Add Street</h2><label class="form-label">Ward</label><select class="form-select mb-3" name="ward_id" required><option value="">Select</option><?php foreach ($wards as $row): ?><option value="<?php echo (int)$row['id']; ?>">Zone <?php echo e($row['zone_no']); ?> / Ward <?php echo e($row['ward_no']); ?></option><?php endforeach; ?></select><label class="form-label">Street Name</label><input class="form-control mb-3" name="street_name" required><button class="btn btn-primary">Save Street</button></form></div><div class="col-lg-8"><div class="card content-card p-4"><p class="text-muted">Showing the first 1,000 streets.</p><div class="table-responsive"><table class="table table-bordered"><thead class="table-dark"><tr><th>Street</th><th>Zone</th><th>Ward</th><th>Status</th></tr></thead><tbody><?php foreach ($streets as $row): ?><tr><td><?php echo e($row['street_name']); ?></td><td><?php echo e($row['zone_no']); ?></td><td><?php echo e($row['ward_no']); ?></td><td><?php echo (int)$row['is_active'] ? 'Active' : 'Inactive'; ?></td></tr><?php endforeach; ?></tbody></table></div></div></div></div>
 <?php elseif ($section === 'officers'): ?>
-<div class="row g-4"><div class="col-lg-4"><form method="post" class="card content-card p-4"><?php echo csrf_field(); ?><input type="hidden" name="action" value="add_officer"><h2 class="h5 fw-bold">Add Officer</h2><label class="form-label">Linked Employee User (optional)</label><select class="form-select mb-3" name="user_id"><option value="">None</option><?php foreach ($employeeUsers as $employeeUser): ?><option value="<?php echo (int)$employeeUser['id']; ?>"><?php echo e($employeeUser['full_name'] . ' — ' . $employeeUser['role']); ?></option><?php endforeach; ?></select><label class="form-label">Officer Name</label><input class="form-control mb-3" name="officer_name" required><label class="form-label">Designation</label><input class="form-control mb-3" name="designation"><label class="form-label">Mobile</label><input class="form-control mb-3" name="mobile_no"><label class="form-label">Email</label><input class="form-control mb-3" type="email" name="email"><button class="btn btn-primary">Save Officer</button></form></div><div class="col-lg-8"><div class="card content-card p-4"><div class="table-responsive"><table class="table table-bordered"><thead class="table-dark"><tr><th>Officer</th><th>Designation</th><th>Mobile</th><th>Email</th><th>Status</th></tr></thead><tbody><?php foreach ($officers as $row): ?><tr><td><?php echo e($row['officer_name']); ?></td><td><?php echo e($row['designation']); ?></td><td><?php echo e($row['mobile_no']); ?></td><td><?php echo e($row['email']); ?></td><td><?php echo (int)$row['is_active'] ? 'Active' : 'Inactive'; ?></td></tr><?php endforeach; ?></tbody></table></div></div></div></div>
+<div class="row g-4"><div class="col-lg-4"><form method="post" class="card content-card p-4"><?php echo csrf_field(); ?><input type="hidden" name="action" value="add_officer"><h2 class="h5 fw-bold">Add Officer</h2><p class="small text-muted">Only unlinked active personal officer logins are shown. Historical records remain in <a href="<?=e(url('employee/officers.php?status=inactive'))?>">Officer Directory</a>.</p><label class="form-label">Linked Employee User (optional)</label><select class="form-select mb-3" name="user_id"><option value="">None</option><?php foreach ($employeeUsers as $employeeUser): ?><option value="<?php echo (int)$employeeUser['id']; ?>"><?php echo e($employeeUser['full_name'] . ' — ' . $employeeUser['role']); ?></option><?php endforeach; ?></select><label class="form-label">Officer Name</label><input class="form-control mb-3" name="officer_name" required><label class="form-label">Designation</label><input class="form-control mb-3" name="designation" required><label class="form-label">Mobile</label><input class="form-control mb-3" name="mobile_no"><label class="form-label">Email</label><input class="form-control mb-3" type="email" name="email"><button class="btn btn-primary">Save Officer</button></form></div><div class="col-lg-8"><div class="card content-card p-4"><div class="table-responsive"><table class="table table-bordered"><thead class="table-dark"><tr><th>Officer</th><th>Designation</th><th>Mobile</th><th>Email</th><th>Status</th></tr></thead><tbody><?php foreach ($officers as $row): ?><tr><td><?php echo e($row['officer_name']); ?></td><td><?php echo e($row['designation']); ?></td><td><?php echo e($row['mobile_no']); ?></td><td><?php echo e($row['email']); ?></td><td><?php echo (int)$row['is_active'] ? 'Active' : 'Inactive'; ?></td></tr><?php endforeach; ?></tbody></table></div></div></div></div>
 <?php elseif ($section === 'mappings'): ?>
-<div class="row g-4"><div class="col-lg-5"><form method="post" class="card content-card p-4"><?php echo csrf_field(); ?><input type="hidden" name="action" value="map_officer"><h2 class="h5 fw-bold">Assign Officer Responsibilities</h2><label class="form-label">Officer</label><select class="form-select mb-3" name="officer_id" required><option value="">Select</option><?php foreach ($officers as $row): ?><option value="<?php echo (int)$row['id']; ?>"><?php echo e($row['officer_name']); ?></option><?php endforeach; ?></select><label class="form-label">Department (optional)</label><select class="form-select mb-3" name="department_id"><option value="">None</option><?php foreach ($departments as $row): ?><option value="<?php echo (int)$row['id']; ?>"><?php echo e($row['department_name']); ?></option><?php endforeach; ?></select><label class="form-label">Category (optional)</label><select class="form-select mb-3" name="category_id"><option value="">None</option><?php foreach ($categories as $row): ?><option value="<?php echo (int)$row['id']; ?>"><?php echo e($row['department_name'] . ' / ' . $row['category_name']); ?></option><?php endforeach; ?></select><label class="form-label">Ward (optional)</label><select class="form-select mb-3" name="ward_id"><option value="">None</option><?php foreach ($wards as $row): ?><option value="<?php echo (int)$row['id']; ?>">Zone <?php echo e($row['zone_no']); ?> / Ward <?php echo e($row['ward_no']); ?></option><?php endforeach; ?></select><button class="btn btn-primary">Save Mapping</button></form></div><div class="col-lg-7"><div class="card content-card p-4"><div class="table-responsive"><table class="table table-bordered"><thead class="table-dark"><tr><th>Officer</th><th>Departments</th><th>Categories</th><th>Wards</th></tr></thead><tbody><?php foreach ($mappings as $row): ?><tr><td><?php echo e($row['officer_name']); ?></td><td><?php echo e($row['departments'] ?: '-'); ?></td><td><?php echo e($row['categories'] ?: '-'); ?></td><td><?php echo e($row['wards'] ?: '-'); ?></td></tr><?php endforeach; ?></tbody></table></div></div></div></div>
+<div class="alert alert-info">Showing <?=count($officers)?> named active officers. Historical records remain available in <a href="<?=e(url('employee/officers.php?status=inactive'))?>">Officer Directory</a>. Adding a mapping does not transfer complaints or establish PDF stage eligibility by itself.</div>
+<div class="row g-4">
+<div class="col-lg-5"><form method="post" class="card content-card p-4">
+<?=csrf_field()?><input type="hidden" name="action" value="map_officer">
+<h2 class="h5 fw-bold">Assign Officer Responsibilities</h2>
+<label for="mapping-search" class="form-label">Search officer</label><input type="search" id="mapping-search" class="form-control mb-2" placeholder="Name, designation or ID" autocomplete="off">
+<label for="mapping-officer" class="form-label">Officer</label><select id="mapping-officer" name="officer_id" class="form-select mb-3" required><option value="">Select active officer</option>
+<?php foreach($officers as $row):if(officer_stage_is_test_or_operator((int)$row['id'],(string)$row['officer_name']))continue;?><option value="<?=(int)$row['id']?>" <?=((int)($_GET['officer_id']??0)===(int)$row['id']?'selected':'')?>><?=e($officerLabel($row))?></option><?php endforeach;?></select>
+<label for="mapping-dept" class="form-label">Department (optional)</label><select id="mapping-dept" name="department_id" class="form-select mb-3"><option value="">None</option><?php foreach($departments as $row):if(!(int)$row['is_active'])continue;?><option value="<?=(int)$row['id']?>"><?=e($row['department_name'])?></option><?php endforeach;?></select>
+<label for="mapping-cat" class="form-label">Category (optional)</label><select id="mapping-cat" name="category_id" class="form-select mb-1"><option value="">None</option><?php foreach($categories as $row):if(!(int)$row['is_active'])continue;?><option data-dept="<?=(int)$row['department_id']?>" value="<?=(int)$row['id']?>"><?=e($row['department_name'].' / '.$row['category_name'])?></option><?php endforeach;?></select><small class="text-muted mb-3">Selecting a category also adds its department responsibility.</small>
+<label for="mapping-ward" class="form-label">Ward (optional)</label><select id="mapping-ward" name="ward_id" class="form-select mb-3"><option value="">None</option><?php $activeZones=array_map('intval',array_column(array_filter($zones,static fn($z)=>(int)$z['is_active']===1),'id'));foreach($wards as $row):if(!(int)$row['is_active']||!in_array((int)$row['zone_id'],$activeZones,true))continue;?><option value="<?=(int)$row['id']?>"><?=e('Zone '.$row['zone_no'].' / Ward '.$row['ward_no'])?></option><?php endforeach;?></select>
+<button class="btn btn-primary">Save Mapping</button></form></div>
+<div class="col-lg-7"><div class="card content-card p-4"><h2 class="h5 fw-bold">Existing Responsibilities</h2><label for="mapping-table-search" class="form-label">Find mapped officer</label><input type="search" id="mapping-table-search" class="form-control mb-3" placeholder="Search officer or responsibility">
+<div class="table-responsive"><table class="table table-bordered align-middle"><thead class="table-dark"><tr><th>Officer</th><th>Departments</th><th>Categories</th><th>Wards</th><th>Pending</th></tr></thead><tbody id="mapping-table">
+<?php foreach($mappings as $row):?><tr data-mapping-row><td><strong><?=e($row['officer_name'])?></strong><div class="small text-muted"><?=e(($row['designation']?:'Designation missing').' (#'.$row['id'].')')?></div><div class="small"><?=($row['login_ready']?'Officer login active':'Check officer login')?></div><a class="small" href="<?=e(url('employee/masters.php?section=mappings&officer_id='.(int)$row['id']))?>">Select</a></td>
+<td><?=e($row['departments']?:'Not mapped')?></td><td><?=e($row['categories']?:'Not mapped')?></td><td><?=e($row['wards']?:'Not mapped')?></td><td><?=(int)$row['pending']?></td></tr><?php endforeach;?>
+<?php if(!$mappings):?><tr><td colspan="5">No active named officers found.</td></tr><?php endif;?>
+</tbody></table></div></div></div></div>
+<script>
+(function(){
+ const search=document.getElementById('mapping-search'),officer=document.getElementById('mapping-officer');
+ const department=document.getElementById('mapping-dept'),category=document.getElementById('mapping-cat');
+ const people=Array.from(officer.options).slice(1).map(o=>[o.value,o.textContent]);
+ search.addEventListener('input',()=>{const keep=officer.value,term=search.value.trim().toLowerCase();officer.replaceChildren(new Option('Select active officer',''));people.forEach(([id,label])=>{if(id===keep||label.toLowerCase().includes(term))officer.add(new Option(label,id,false,id===keep));});});
+ const filter=()=>{Array.from(category.options).forEach(o=>{o.hidden=!!o.value&&!!department.value&&o.dataset.dept!==department.value;o.disabled=o.hidden;});if(category.selectedOptions[0]?.disabled)category.value='';};
+ department.addEventListener('change',filter);filter();
+ document.getElementById('mapping-table-search').addEventListener('input',e=>{const term=e.target.value.trim().toLowerCase();document.querySelectorAll('[data-mapping-row]').forEach(row=>row.hidden=!row.textContent.toLowerCase().includes(term));});
+})();
+</script>
 <?php elseif ($section === 'allocations'): ?>
 <div class="row g-4">
     <div class="col-lg-4">
@@ -426,7 +479,7 @@ include __DIR__ . '/../includes/employee-header.php';
                 <option value="">Select Officer</option>
                 <?php foreach ($officers as $row): ?>
                     <?php if ((int)$row['is_active'] === 1): ?>
-                        <option value="<?php echo (int)$row['id']; ?>"><?php echo e($row['officer_name'] . ($row['mobile_no'] ? ' (' . $row['mobile_no'] . ')' : '')); ?></option>
+                        <option value="<?php echo (int)$row['id']; ?>"><?php echo e($officerLabel($row)); ?></option>
                     <?php endif; ?>
                 <?php endforeach; ?>
             </select>
