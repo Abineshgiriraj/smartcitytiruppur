@@ -46,51 +46,32 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     verify_csrf();
     $action = $_POST['action'] ?? '';
 
-    if ($action === 'generate_proposals') {
-        // Generate proposals for all non-closed complaints that are unassigned or assigned to inactive officers
-        $openComplaintsStmt = $pdo->query("
-            SELECT c.* FROM complaints c
-            LEFT JOIN officers o ON o.id = c.assigned_officer_id
-            WHERE c.is_deleted = 0 
-              AND c.status NOT IN ('Closed', 'Resolved', 'Rejected')
-              AND (c.assigned_officer_id IS NULL OR c.assigned_officer_id = 0 OR o.is_active = 0)
-        ");
-        $targets = $openComplaintsStmt->fetchAll(PDO::FETCH_ASSOC);
-
-        $planInsertSql = "
-            INSERT INTO complaint_reassignment_plans
-            (complaint_id, current_status, current_officer_id, current_officer_active, proposed_officer_id, proposed_stage_no, calculated_due_at, reassignment_reason, evidence_source, plan_status)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'proposed')
-            ON DUPLICATE KEY UPDATE
-                proposed_officer_id = VALUES(proposed_officer_id),
-                reassignment_reason = VALUES(reassignment_reason),
-                evidence_source = VALUES(evidence_source),
-                plan_status = IF(plan_status = 'applied', 'applied', 'proposed')
-        ";
-        $insertStmt = $pdo->prepare($planInsertSql);
-
-        $generated = 0;
-        foreach ($targets as $c) {
-            $plan = $engine->proposeReassignmentForOpenComplaint($c);
-            if ($plan) {
-                $insertStmt->execute([
-                    $plan['complaint_id'],
-                    $plan['current_status'],
-                    $plan['current_officer_id'],
-                    $plan['current_officer_active'],
-                    $plan['proposed_officer_id'],
-                    $plan['proposed_stage_no'],
-                    $plan['calculated_due_at'],
-                    $plan['reassignment_reason'],
-                    $plan['evidence_source']
-                ]);
-                $generated++;
+    try {
+        if ($action === 'generate_proposals') {
+            $after=max(0,(int)($_POST['proposal_after']??0));
+            $q=$pdo->prepare("SELECT c.*,o.is_active AS current_officer_active FROM complaints c
+                LEFT JOIN officers o ON o.id=c.assigned_officer_id
+                WHERE c.is_deleted=0 AND c.status NOT IN ('Closed','Resolved','Rejected')
+                AND c.id>? ORDER BY c.id LIMIT 100");
+            $q->execute([$after]); $targets=$q->fetchAll(PDO::FETCH_ASSOC);
+            $generated=0; $last=$after;
+            foreach ($targets as $c) {
+                $plan=$engine->proposeReassignmentForOpenComplaint($c);
+                if ($plan && $engine->saveProposal($plan)) $generated++;
+                $last=(int)$c['id'];
             }
+            $_SESSION['routing_proposal_after']=count($targets)<100?0:$last;
+            $flashMessage="Reviewed ".count($targets)." open complaints; $generated proposal records inserted or updated. No complaint assignments changed.";
+        } elseif ($action === 'reconstruct_history_batch') {
+            $batch=$engine->reconstructAfter(max(0,(int)($_POST['reconstruct_after']??0)),100);
+            $_SESSION['routing_reconstruct_after']=$batch['scanned']<100?0:$batch['last_id'];
+            $flashMessage="Scanned {$batch['scanned']} complaints; inserted {$batch['inserted']} theoretical stage rows; {$batch['skipped']} lacked usable policy/date. Existing history preserved.";
+        } else {
+            $flashType='warning'; $flashMessage='Unknown routing action.';
         }
-        $flashMessage = "Generated $generated reassignment proposals successfully.";
-    } elseif ($action === 'reconstruct_history_batch') {
-        $count = $engine->runReconstructionBatch(1000, 0);
-        $flashMessage = "Reconstructed theoretical routing for $count complaints.";
+    } catch (Throwable $error) {
+        log_message('Routing review failed: '.$error->getMessage());
+        $flashType='danger'; $flashMessage='Batch interrupted. Earlier completed records may be saved; no actual assignments changed. Review logs before retrying.';
     }
 }
 
@@ -102,7 +83,11 @@ $unassignedOpen = (int)$pdo->query("SELECT COUNT(*) FROM complaints WHERE is_del
 $inactiveAssignedOpen = (int)$pdo->query("SELECT COUNT(*) FROM complaints c JOIN officers o ON o.id = c.assigned_officer_id WHERE c.is_deleted = 0 AND c.status NOT IN ('Closed', 'Resolved', 'Rejected') AND o.is_active = 0")->fetchColumn();
 $activeAssignedOpen = (int)$pdo->query("SELECT COUNT(*) FROM complaints c JOIN officers o ON o.id = c.assigned_officer_id WHERE c.is_deleted = 0 AND c.status NOT IN ('Closed', 'Resolved', 'Rejected') AND o.is_active = 1")->fetchColumn();
 
-$plansProposedCount = (int)$pdo->query("SELECT COUNT(*) FROM complaint_reassignment_plans WHERE plan_status = 'proposed'")->fetchColumn();
+$missingAssignedOpen=(int)$pdo->query("SELECT COUNT(*) FROM complaints c LEFT JOIN officers o ON o.id=c.assigned_officer_id WHERE c.is_deleted=0 AND c.status NOT IN ('Closed','Resolved','Rejected') AND c.assigned_officer_id>0 AND o.id IS NULL")->fetchColumn();
+$rejectedComplaints=(int)$pdo->query("SELECT COUNT(*) FROM complaints WHERE is_deleted=0 AND status='Rejected'")->fetchColumn();
+$plansProposedCount = (int)$pdo->query("SELECT COUNT(*) FROM complaint_reassignment_plans p JOIN complaints c ON c.id=p.complaint_id WHERE p.plan_status='proposed' AND c.is_deleted=0 AND c.status NOT IN ('Closed','Resolved','Rejected')")->fetchColumn();
+$approvedCount=(int)$pdo->query("SELECT COUNT(*) FROM complaint_reassignment_plans WHERE plan_status='approved'")->fetchColumn();
+$appliedWithEvidence=(int)$pdo->query("SELECT COUNT(*) FROM complaint_reassignment_plans p WHERE p.plan_status='applied' AND p.applied_at IS NOT NULL AND p.applied_by IS NOT NULL AND EXISTS (SELECT 1 FROM complaint_assignments a WHERE a.complaint_id=p.complaint_id AND a.officer_id=p.proposed_officer_id AND a.assigned_by=p.applied_by AND a.assigned_at=p.applied_at)")->fetchColumn();
 $plansAppliedCount = (int)$pdo->query("SELECT COUNT(*) FROM complaint_reassignment_plans WHERE plan_status = 'applied'")->fetchColumn();
 $calculatedRoutesCount = (int)$pdo->query("SELECT COUNT(*) FROM complaint_calculated_routing")->fetchColumn();
 
@@ -126,6 +111,11 @@ if ($departmentId > 0) {
     $where[] = "c.department_id = ?";
     $params[] = $departmentId;
 }
+if ($categoryId > 0) { $where[]="c.category_id = ?"; $params[]=$categoryId; }
+if ($evidenceFilter !== '') {
+    $where[]="EXISTS (SELECT 1 FROM complaint_reassignment_plans ep WHERE ep.complaint_id=c.id AND ep.evidence_source=?)";
+    $params[]=$evidenceFilter;
+}
 if ($wardId > 0) {
     $where[] = "c.ward_id = ?";
     $params[] = $wardId;
@@ -142,6 +132,8 @@ if ($typeFilter === 'unassigned') {
     $where[] = "(c.assigned_officer_id IS NULL OR c.assigned_officer_id = 0)";
 } elseif ($typeFilter === 'inactive_officer') {
     $where[] = "EXISTS (SELECT 1 FROM officers o WHERE o.id = c.assigned_officer_id AND o.is_active = 0)";
+} elseif ($typeFilter === 'missing_officer') {
+    $where[]="c.assigned_officer_id>0 AND NOT EXISTS (SELECT 1 FROM officers mo WHERE mo.id=c.assigned_officer_id)";
 } elseif ($typeFilter === 'active_assigned') {
     $where[] = "EXISTS (SELECT 1 FROM officers o WHERE o.id = c.assigned_officer_id AND o.is_active = 1)";
 }
@@ -153,10 +145,11 @@ $countStmt = $pdo->prepare("SELECT COUNT(*) FROM complaints c WHERE $whereSql");
 $countStmt->execute($params);
 $totalMatching = (int)$countStmt->fetchColumn();
 $totalPages = max(1, (int)ceil($totalMatching / $perPage));
+$page=min($page,$totalPages); $offset=($page-1)*$perPage;
 
 // Main listing query
 $listSql = "
-    SELECT c.id, c.reference_no, c.citizen_name, c.mobile_no, c.created_at, c.status, c.due_at,
+    SELECT c.id, c.is_deleted, c.reference_no, c.citizen_name, c.mobile_no, c.created_at, c.status, c.due_at,
            c.department_id, d.department_name,
            c.category_id, cc.category_name,
            c.ward_id, w.ward_no, c.zone_id, z.zone_no,
@@ -196,22 +189,24 @@ include __DIR__ . '/../includes/employee-header.php';
             <h1 class="h3 fw-bold text-dark mb-1">
                 <i class="bi bi-diagram-3-fill text-primary me-2"></i>Complaint Routing Analysis & Reassignment
             </h1>
-            <p class="text-muted mb-0">Reconstruct historical routing, preview intelligent officer allocations, and manage 6-stage escalations.</p>
+            <p class="text-muted mb-0">Review assignment eligibility by actual escalation stage. Proposals and theoretical timelines do not change complaint assignments.</p>
         </div>
         <?php if ($canManageRouting): ?>
         <div class="d-flex gap-2">
             <form method="post" class="d-inline">
                 <?php echo csrf_field(); ?>
                 <input type="hidden" name="action" value="generate_proposals">
-                <button type="submit" class="btn btn-outline-primary" onclick="return confirm('Generate reassignment plans for all pending unassigned & inactive officer cases?');">
-                    <i class="bi bi-magic me-1"></i> Generate Reassignment Plans
+                <input type="hidden" name="proposal_after" value="<?= (int)($_SESSION['routing_proposal_after']??0) ?>">
+                <button type="submit" class="btn btn-outline-primary" onclick="return confirm('Review the next 100 open complaints? No actual assignments will change.');">
+                    <i class="bi bi-magic me-1"></i> Review Next 100 Open Complaints
                 </button>
             </form>
             <form method="post" class="d-inline">
                 <?php echo csrf_field(); ?>
                 <input type="hidden" name="action" value="reconstruct_history_batch">
+                <input type="hidden" name="reconstruct_after" value="<?= (int)($_SESSION['routing_reconstruct_after']??0) ?>">
                 <button type="submit" class="btn btn-primary" onclick="return confirm('Run theoretical routing reconstruction batch?');">
-                    <i class="bi bi-arrow-repeat me-1"></i> Reconstruct Historical Routing
+                    <i class="bi bi-arrow-repeat me-1"></i> Calculate Next 100 Historical Records
                 </button>
             </form>
         </div>
@@ -301,11 +296,25 @@ include __DIR__ . '/../includes/employee-header.php';
                     </div>
                     <div class="bg-light-info p-3 rounded-circle text-info"><i class="bi bi-clipboard-check fs-4"></i></div>
                 </div>
-                <div class="small text-muted mt-2"><?php echo $plansAppliedCount; ?> applied</div>
+                <div class="small text-muted mt-2">Open proposed records only; eligibility rechecked below</div>
             </div>
         </div>
     </div>
 
+    <div class="alert alert-info">
+        <strong>Global routing review:</strong> <?= number_format($activeAssignedOpen) ?> active officer records (not necessarily eligible);
+        <?= number_format($missingAssignedOpen) ?> missing officer records;
+        <?= number_format($rejectedComplaints) ?> rejected complaints.
+        <br><strong>Stored plan history:</strong> <?= number_format($plansAppliedCount) ?> marked applied;
+        <?= number_format($appliedWithEvidence) ?> have a matching assignment event by officer, actor and time;
+        <?= number_format($plansAppliedCount-$appliedWithEvidence) ?> lack that exact evidence (not proof of an incorrect assignment).
+        <?= number_format($approvedCount) ?> marked approved.
+        <?= number_format($calculatedRoutesCount) ?> theoretical stage rows, including legacy records.
+        <br>Existing plan history is preserved. Use Officer Transfer for eligible existing assignments and the verified allocation workflow for unassigned complaints. Legacy bulk execution is disabled.
+        <br>Batch progress: open review after ID <?= (int)($_SESSION['routing_proposal_after']??0) ?>;
+        historical calculation after ID <?= (int)($_SESSION['routing_reconstruct_after']??0) ?>.
+        Dashboard totals are global; the table count reflects filters.
+    </div>
     <!-- Filters -->
     <div class="card border-0 shadow-sm mb-4">
         <div class="card-body p-3">
@@ -316,6 +325,7 @@ include __DIR__ . '/../includes/employee-header.php';
                         <option value="all" <?php echo $typeFilter === 'all' ? 'selected' : ''; ?>>All Open Complaints</option>
                         <option value="unassigned" <?php echo $typeFilter === 'unassigned' ? 'selected' : ''; ?>>Unassigned Only</option>
                         <option value="inactive_officer" <?php echo $typeFilter === 'inactive_officer' ? 'selected' : ''; ?>>Inactive Officers Only</option>
+                        <option value="missing_officer" <?= $typeFilter==='missing_officer'?'selected':'' ?>>Missing Officer Record</option>
                         <option value="active_assigned" <?php echo $typeFilter === 'active_assigned' ? 'selected' : ''; ?>>Active Officers Only</option>
                     </select>
                 </div>
@@ -333,7 +343,7 @@ include __DIR__ . '/../includes/employee-header.php';
                     <select name="ward_id" class="form-select form-select-sm">
                         <option value="0">All Wards</option>
                         <?php foreach ($wards as $w): ?>
-                            <option value="<?php echo $w['id']; ?>" <?php echo $wardId === (int)$w['id'] ? 'selected' : ''; ?>>Ward <?php echo e($w['ward_no']); ?></option>
+                            <option value="<?php echo $w['id']; ?>" <?php echo $wardId === (int)$w['id'] ? 'selected' : ''; ?>><?php echo e($w['ward_no']); ?></option>
                         <?php endforeach; ?>
                     </select>
                 </div>
@@ -379,7 +389,7 @@ include __DIR__ . '/../includes/employee-header.php';
                             <td colspan="9" class="text-center py-4 text-muted">No complaints match the selected filter.</td>
                         </tr>
                     <?php else: ?>
-                        <?php foreach ($complaintsList as $row): ?>
+                        <?php foreach ($complaintsList as $row): $assessment=$engine->assessComplaint($row); ?>
                             <tr>
                                 <td>
                                     <span class="fw-bold text-primary"><?php echo e($row['reference_no']); ?></span>
@@ -388,15 +398,16 @@ include __DIR__ . '/../includes/employee-header.php';
                                 <td>
                                     <div class="small text-dark"><?php echo date('d-m-Y', strtotime($row['created_at'])); ?></div>
                                     <div class="small text-muted"><?php echo date('H:i', strtotime($row['created_at'])); ?></div>
+                                    <div class="small text-muted"><?= max(0,(int)floor((time()-strtotime($row['created_at']))/86400)) ?> days since registration</div>
                                 </td>
                                 <td>
                                     <div class="fw-semibold text-dark"><?php echo e($row['department_name'] ?? 'N/A'); ?></div>
                                     <div class="small text-muted"><?php echo e($row['category_name'] ?? 'N/A'); ?></div>
                                 </td>
                                 <td>
-                                    <span class="badge bg-light text-dark border">Ward <?php echo e($row['ward_no'] ?? 'N/A'); ?></span>
+                                    <span class="badge bg-light text-dark border"><?php echo e($row['ward_no'] ?? 'N/A'); ?></span>
                                     <?php if ($row['zone_id']): ?>
-                                        <span class="badge bg-light text-dark border">Zone <?php echo e($row['zone_no'] ?? 'N/A'); ?></span>
+                                        <span class="badge bg-light text-dark border"><?php echo e($row['zone_no'] ?? 'N/A'); ?></span>
                                     <?php endif; ?>
                                 </td>
                                 <td>
@@ -408,7 +419,7 @@ include __DIR__ . '/../includes/employee-header.php';
                                             <?php if ($row['current_officer_active']): ?>
                                                 <span class="badge bg-success-subtle text-success">Active Officer</span>
                                             <?php else: ?>
-                                                <span class="badge bg-danger-subtle text-danger">Inactive Profile</span>
+                                                <span class="badge bg-danger-subtle text-danger"><?= $row['current_officer_active']===null?'Missing officer record':'Inactive profile' ?></span>
                                             <?php endif; ?>
                                             <span class="text-muted ms-1"><?php echo e($row['current_officer_designation'] ?? ''); ?></span>
                                         </div>
@@ -417,16 +428,14 @@ include __DIR__ . '/../includes/employee-header.php';
                                     <?php endif; ?>
                                 </td>
                                 <td>
-                                    <?php if (!empty($row['proposed_officer_id'])): ?>
-                                        <div class="fw-bold text-success">
-                                            <i class="bi bi-check-circle-fill me-1"></i>
-                                            <?php echo e($row['proposed_officer_name'] ?: 'Officer #' . $row['proposed_officer_id']); ?>
-                                        </div>
-                                        <div class="small text-muted"><?php echo e($row['proposed_officer_designation'] ?? ''); ?></div>
-                                    <?php elseif ($row['current_officer_active']): ?>
-                                        <span class="text-muted small"><i class="bi bi-check-lg me-1"></i>Retains current active officer</span>
-                                    <?php else: ?>
-                                        <span class="text-muted small">Pending calculation</span>
+                                    <span class="badge text-bg-<?= $assessment['state']==='retain'?'success':($assessment['state']==='candidate'?'info':'secondary') ?>"><?= e(str_replace('_',' ',ucfirst($assessment['state']))) ?></span>
+                                    <div class="small">Stage <?= (int)$assessment['stage'] ?: '—' ?>: <?= e($assessment['reason']) ?></div>
+                                    <?php if ($assessment['plan']): ?>
+                                        <div class="small fw-semibold">Current candidate #<?= (int)$assessment['plan']['proposed_officer_id'] ?></div>
+                                    <?php endif; ?>
+                                    <?php if ($row['proposed_officer_id']): ?>
+                                        <div class="small text-muted">Stored plan: <?= e($row['proposed_officer_name'] ?: 'Officer #'.$row['proposed_officer_id']) ?> (<?= e($row['plan_status']) ?>).
+                                        <?php if (!$assessment['plan'] || (int)$assessment['plan']['proposed_officer_id']!==(int)$row['proposed_officer_id']): ?> Not a current recommendation.<?php endif; ?></div>
                                     <?php endif; ?>
                                 </td>
                                 <td>
@@ -438,7 +447,7 @@ include __DIR__ . '/../includes/employee-header.php';
                                     <?php endif; ?>
                                 </td>
                                 <td>
-                                    <span class="badge bg-<?php echo status_badge_class($row['status']); ?>"><?php echo e($row['status']); ?></span>
+                                    <span class="badge bg-<?php echo status_badge_class($row['status']); ?>"><?php echo e(complaint_display_status($pdo,$row)); ?></span><div class="small text-muted">Stored: <?= e($row['status']) ?></div>
                                 </td>
                                 <td>
                                     <a href="complaint-view.php?id=<?php echo $row['id']; ?>" class="btn btn-outline-primary btn-sm" target="_blank">

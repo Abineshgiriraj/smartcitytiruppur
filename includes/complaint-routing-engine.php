@@ -29,101 +29,30 @@ class ComplaintRoutingEngine
      */
     public function reconstructComplaintRouting(array $complaint): array
     {
-        $complaintId = (int)$complaint['id'];
-        $categoryId = (int)$complaint['category_id'];
-        $departmentId = (int)$complaint['department_id'];
-        $wardId = (int)$complaint['ward_id'];
-        $zoneId = (int)($complaint['zone_id'] ?: resolve_zone_id_for_ward($wardId));
-        $createdAt = new DateTimeImmutable((string)$complaint['created_at']);
-        $closedAt = !empty($complaint['closed_at']) ? new DateTimeImmutable((string)$complaint['closed_at']) : null;
-        $status = (string)$complaint['status'];
-        $isClosed = in_array($status, ['Closed', 'Resolved', 'Rejected'], true);
-
-        // Fetch verified raw complaint lifecycle events
-        $lcEvents = $this->fetchRawLifecycleEvents($complaintId);
-
-        // Fetch approved or fallback PDF policy for this category
-        $policy = pdf_policy_reviewed($this->pdo, $categoryId);
-        $stageCount = $policy ? (int)$policy['stage_count'] : 4;
-
+        // A calculated timeline is a projection, never evidence of actual escalation.
+        $policy = pdf_policy_routing_ready($this->pdo, (int)$complaint['category_id']);
+        if (!$policy) return [];
+        $start = new DateTimeImmutable((string)$complaint['created_at']);
+        $terminal = in_array($complaint['status'], ['Closed','Resolved','Rejected'], true);
+        if ($terminal && empty($complaint['closed_at'])) return [];
+        $end = $terminal ? new DateTimeImmutable((string)$complaint['closed_at']) : null;
         $stages = [];
-        $currentStart = $createdAt;
-
-        for ($stageNo = 1; $stageNo <= $stageCount; $stageNo++) {
-            $stageDef = $policy ? pdf_policy_stage($policy, $stageNo) : null;
-            $roleLabel = $stageDef ? (string)$stageDef['role_label'] : "Stage $stageNo Officer";
-            $periodDays = $stageDef ? max(1, (int)$stageDef['period_days']) : 2;
-
-            $stageDue = $currentStart->modify("+{$periodDays} days");
-
-            // Check if raw lifecycle records an actual historical officer who handled this stage
-            $matchedOfficerId = null;
-            $routingType = 'pdf_policy_calculated';
-            $notes = null;
-
-            if (!empty($lcEvents)) {
-                // If there is an event roughly corresponding to this stage
-                $eventIndex = $stageNo - 1;
-                if (isset($lcEvents[$eventIndex])) {
-                    $matchedOfficerId = (int)$lcEvents[$eventIndex]['officer_id'];
-                    $routingType = 'raw_lifecycle_verified';
-                    $notes = "Handled by {$lcEvents[$eventIndex]['officer_name']} ({$lcEvents[$eventIndex]['designation']}) on {$lcEvents[$eventIndex]['StatusDate']}";
-                }
-            }
-
-            // If no lifecycle officer matched, pick the best eligible candidate from policies
-            if (!$matchedOfficerId) {
-                $candidates = pdf_routing_candidates($this->pdo, $categoryId, $stageNo, $departmentId, $wardId);
-                if ($candidates) {
-                    $matchedOfficerId = (int)$candidates[0]['id'];
-                    $routingType = 'pdf_policy_calculated';
-                    $notes = "Calculated policy candidate for {$roleLabel}";
-                } else {
-                    // Fallback to intake or category head
-                    $fallback = configured_central_intake_officer($this->pdo);
-                    if ($fallback) {
-                        $matchedOfficerId = (int)$fallback['id'];
-                        $routingType = 'fallback_intake';
-                        $notes = "Central intake fallback for {$roleLabel}";
-                    }
-                }
-            }
-
-            $isCompleted = false;
-            $completedAt = null;
-
-            if ($isClosed && $closedAt !== null) {
-                if ($stageDue <= $closedAt) {
-                    $isCompleted = true;
-                    $completedAt = $stageDue->format('Y-m-d H:i:s');
-                } else {
-                    $isCompleted = true;
-                    $completedAt = $closedAt->format('Y-m-d H:i:s');
-                }
-            }
-
+        for ($stage=1; $stage <= (int)$policy['stage_count']; $stage++) {
+            $def = pdf_policy_stage($policy, $stage);
+            if (!$def || (int)$def['period_days'] < 1 || ($end && $start > $end)) break;
+            $days = (int)$def['period_days'];
+            $due = $start->modify("+{$days} days");
             $stages[] = [
-                'complaint_id' => $complaintId,
-                'stage_no' => $stageNo,
-                'role_label' => $roleLabel,
-                'officer_id' => $matchedOfficerId,
-                'period_days' => $periodDays,
-                'stage_start_at' => $currentStart->format('Y-m-d H:i:s'),
-                'stage_due_at' => $stageDue->format('Y-m-d H:i:s'),
-                'is_completed' => $isCompleted ? 1 : 0,
-                'completed_at' => $completedAt,
-                'routing_type' => $routingType,
-                'notes' => $notes,
+                'complaint_id'=>(int)$complaint['id'], 'stage_no'=>$stage,
+                'role_label'=>(string)$def['role_label'], 'officer_id'=>null,
+                'period_days'=>$days, 'stage_start_at'=>$start->format('Y-m-d H:i:s'),
+                'stage_due_at'=>$due->format('Y-m-d H:i:s'), 'is_completed'=>0,
+                'completed_at'=>null, 'routing_type'=>'pdf_policy_calculated',
+                'notes'=>'Theoretical current-policy deadline only; no actual officer or completion inferred.',
             ];
-
-            // If the complaint was closed before reaching next stage deadline, stop progression
-            if ($isClosed && $closedAt !== null && $closedAt <= $stageDue) {
-                break;
-            }
-
-            $currentStart = $stageDue;
+            if ($end && $end <= $due) break;
+            $start = $due;
         }
-
         return $stages;
     }
 
@@ -148,169 +77,117 @@ class ComplaintRoutingEngine
     /**
      * Generate proposed reassignment plan for a genuinely open complaint.
      */
+    public function assessComplaint(array $c): array
+    {
+        $result = static fn(string $state, string $reason, int $stage=0, ?array $plan=null): array =>
+            ['state'=>$state, 'reason'=>$reason, 'stage'=>$stage, 'plan'=>$plan];
+        if ((int)($c['is_deleted']??0)!==0 || in_array($c['status'],['Closed','Resolved','Rejected'],true))
+            return $result('terminal','Closed, resolved, rejected or deleted; no reassignment.');
+        $id=(int)$c['id']; $cat=(int)$c['category_id']; $dep=(int)$c['department_id'];
+        $ward=(int)$c['ward_id']; $zone=(int)$c['zone_id']; $current=(int)($c['assigned_officer_id']??0);
+        if (!valid_complaint_routing_context($this->pdo,$dep,$cat,$zone,$ward))
+            return $result('review','Invalid category, department, zone or ward relationship.');
+        if ($reason=pdf_stage1_quarantined_reason($cat))
+            return $result('review','Policy review required: '.$reason);
+        $policy=pdf_policy_routing_ready($this->pdo,$cat);
+        $q=$this->pdo->prepare('SELECT level_no,officer_id FROM complaint_escalations WHERE complaint_id=? ORDER BY level_no, escalated_at, id');
+        $q->execute([$id]); $events=$q->fetchAll(PDO::FETCH_ASSOC);
+        $stage=1;
+        foreach ($events as $event) {
+            if ((int)$event['level_no']!==$stage+1)
+                return $result('review','Escalation history is not sequential; manual review required.',$stage);
+            $stage++;
+        }
+        $def=$policy?pdf_policy_stage($policy,$stage):null;
+        if (!$def || (int)$def['period_days']<1)
+            return $result('review','Missing or invalid current-stage PDF policy.',$stage);
+        $q=$this->pdo->prepare('SELECT officer_id FROM complaint_assignments WHERE complaint_id=? AND is_current=1');
+        $q->execute([$id]); $assignments=$q->fetchAll(PDO::FETCH_COLUMN);
+        if (count($assignments)>1 || ($assignments && (int)$assignments[0]!==$current) ||
+            (!$current && $events))
+            return $result('review','Inconsistent current assignment or escalation history.',$stage);
+        if ($current && officer_stage_authorized($this->pdo,$cat,$stage,$current,$dep,$ward)) {
+            if (!$assignments)
+                return $result('review','Current officer is eligible but current assignment history is missing.',$stage);
+            return $result('retain','Current officer is eligible for the recorded PDF stage and scope.',$stage);
+        }
+        // Existing escalated assignments require the separate audited handover workflow.
+        if ($stage>1) return $result('review','Existing escalation stage must be preserved; review through Officer Transfer.',$stage);
+        if ($current && !$assignments)
+            return $result('review','Missing current assignment history; reconcile before transfer.',$stage);
+        $candidates=pdf_routing_candidates($this->pdo,$cat,$stage,$dep,$ward);
+        $selected=pdf_pick_least_loaded_officer($this->pdo,$candidates);
+        $officer=(int)($selected['id']??0);
+        if (!$officer || $officer===$current || !officer_stage_authorized($this->pdo,$cat,$stage,$officer,$dep,$ward))
+            return $result('no_candidate','No eligible mapped replacement found.',$stage);
+        $due=$c['due_at'] ?: (new DateTimeImmutable((string)$c['created_at']))->modify('+'.(int)$def['period_days'].' days')->format('Y-m-d H:i:s');
+        $reason='Stage 1 mapped PDF officer; department/ward eligibility checked. Existing deadline preserved where present.';
+        return $result('candidate',$reason,$stage,[
+            'complaint_id'=>$id,'current_status'=>(string)$c['status'],
+            'current_officer_id'=>$current?:null,'current_officer_active'=>(int)($c['current_officer_active']??0),
+            'proposed_officer_id'=>$officer,'proposed_stage_no'=>$stage,
+            'calculated_due_at'=>$due,'reassignment_reason'=>$reason,
+            'evidence_source'=>'pdf_policy_ward','plan_status'=>'proposed',
+        ]);
+    }
+
     public function proposeReassignmentForOpenComplaint(array $c): ?array
     {
-        $complaintId = (int)$c['id'];
-        $departmentId = (int)$c['department_id'];
-        $categoryId = (int)$c['category_id'];
-        $wardId = (int)$c['ward_id'];
-        $zoneId = (int)($c['zone_id'] ?: resolve_zone_id_for_ward($wardId));
-        $currentOfficerId = (int)($c['assigned_officer_id'] ?? 0);
-        $currentOfficerValid = false;
+        return $this->assessComplaint($c)['plan'];
+    }
 
-        if ($currentOfficerId > 0 && !in_array($currentOfficerId, [88882, 67778, 46843, 109335], true)) {
-            $stmt = $this->pdo->prepare("SELECT id, designation, is_active FROM officers WHERE id = ?");
-            $stmt->execute([$currentOfficerId]);
-            $curr = $stmt->fetch(PDO::FETCH_ASSOC);
-            if ($curr && (int)$curr['is_active'] === 1 && $curr['designation'] !== 'Corporation Officer' && !empty($curr['designation'])) {
-                // Verify department or stage authority
-                if (officer_stage_authorized($this->pdo, $categoryId, 1, $currentOfficerId, $departmentId, $wardId)) {
-                    $currentOfficerValid = true;
-                }
-            }
-        }
-
-        // If complaint already has an active, authorized officer with valid mapping, preserve it
-        if ($currentOfficerId > 0 && $currentOfficerValid) {
-            return null;
-        }
-
-        // Check raw lifecycle for a verified active officer first
-        $lcEvents = $this->fetchRawLifecycleEvents($complaintId);
-        $proposedOfficerId = null;
-        $evidenceSource = 'pdf_policy_ward';
-        $reason = '';
-
-        if (!empty($lcEvents)) {
-            // Find the most recent verified active officer in lifecycle
-            for ($i = count($lcEvents) - 1; $i >= 0; $i--) {
-                $candId = (int)$lcEvents[$i]['officer_id'];
-                if ($candId > 0 && !in_array($candId, [88882, 67778, 46843, 109335], true) && (int)$lcEvents[$i]['is_active'] === 1) {
-                    if (officer_stage_authorized($this->pdo, $categoryId, 1, $candId, $departmentId, $wardId)) {
-                        $proposedOfficerId = $candId;
-                        $evidenceSource = 'raw_lifecycle';
-                        $reason = "Recovered verified active officer from original lifecycle history (Officer #{$proposedOfficerId}: {$lcEvents[$i]['officer_name']})";
-                        break;
-                    }
-                }
-            }
-        }
-
-        // If no active officer from lifecycle, pick via PDF Stage 1 least-loaded candidate
-        if (!$proposedOfficerId) {
-            $candidates = pdf_routing_candidates($this->pdo, $categoryId, 1, $departmentId, $wardId);
-            $selected = pdf_pick_least_loaded_officer($this->pdo, $candidates);
-            if ($selected) {
-                $proposedOfficerId = (int)$selected['id'];
-                $evidenceSource = 'pdf_policy_ward';
-                $reason = "Allocated via Stage 1 policy candidate (Ward {$wardId}/Dept {$departmentId}: {$selected['officer_name']})";
-            }
-        }
-
-        if (!$proposedOfficerId) {
-            return null;
-        }
-
-        // Calculate expected stage and deadline
-        $createdAt = new DateTimeImmutable((string)$c['created_at']);
-        $policy = pdf_policy_reviewed($this->pdo, $categoryId);
-        $stage1 = $policy ? pdf_policy_stage($policy, 1) : null;
-        $slaDays = $stage1 ? (int)$stage1['period_days'] : 2;
-        $calculatedDueAt = $createdAt->modify("+{$slaDays} days")->format('Y-m-d H:i:s');
-
-        return [
-            'complaint_id' => $complaintId,
-            'current_status' => (string)$c['status'],
-            'current_officer_id' => $currentOfficerId > 0 ? $currentOfficerId : null,
-            'current_officer_active' => $currentOfficerValid ? 1 : 0,
-            'proposed_officer_id' => $proposedOfficerId,
-            'proposed_stage_no' => 1,
-            'calculated_due_at' => $calculatedDueAt,
-            'reassignment_reason' => $reason,
-            'evidence_source' => $evidenceSource,
-            'plan_status' => 'proposed',
-        ];
+    /** Generate immutable reviewed-plan snapshots; never update applied/approved/rejected rows. */
+    public function saveProposal(array $plan): bool
+    {
+        $q=$this->pdo->prepare("INSERT INTO complaint_reassignment_plans
+            (complaint_id,current_status,current_officer_id,current_officer_active,proposed_officer_id,
+             proposed_stage_no,calculated_due_at,reassignment_reason,evidence_source,plan_status)
+            VALUES (?,?,?,?,?,?,?,?,?,'proposed')
+            ON DUPLICATE KEY UPDATE
+                current_status=IF(plan_status='proposed',VALUES(current_status),current_status),
+                current_officer_id=IF(plan_status='proposed',VALUES(current_officer_id),current_officer_id),
+                current_officer_active=IF(plan_status='proposed',VALUES(current_officer_active),current_officer_active),
+                proposed_officer_id=IF(plan_status='proposed',VALUES(proposed_officer_id),proposed_officer_id),
+                proposed_stage_no=IF(plan_status='proposed',VALUES(proposed_stage_no),proposed_stage_no),
+                calculated_due_at=IF(plan_status='proposed',VALUES(calculated_due_at),calculated_due_at),
+                reassignment_reason=IF(plan_status='proposed',VALUES(reassignment_reason),reassignment_reason),
+                evidence_source=IF(plan_status='proposed',VALUES(evidence_source),evidence_source)");
+        $q->execute([$plan['complaint_id'],$plan['current_status'],$plan['current_officer_id'],
+            $plan['current_officer_active'],$plan['proposed_officer_id'],$plan['proposed_stage_no'],
+            $plan['calculated_due_at'],$plan['reassignment_reason'],$plan['evidence_source']]);
+        return $q->rowCount()>0;
     }
 
     /**
-     * Run batch analysis and store in calculated tables (Dry Run or Save)
+     * Historical projection is separate from proposal generation.
+     * Existing calculated rows are preserved for a separate legacy audit.
      */
-    public function runReconstructionBatch(int $limit = 500, int $offset = 0): int
+    public function reconstructAfter(int $after=0, int $limit=100): array
     {
-        $stmt = $this->pdo->prepare("
-            SELECT * FROM complaints 
-            WHERE is_deleted = 0 
-            ORDER BY id ASC 
-            LIMIT ? OFFSET ?
-        ");
-        $stmt->bindValue(1, $limit, PDO::PARAM_INT);
-        $stmt->bindValue(2, $offset, PDO::PARAM_INT);
-        $stmt->execute();
-        $complaints = $stmt->fetchAll(PDO::FETCH_ASSOC);
-
-        $insertSql = "
-            INSERT INTO complaint_calculated_routing 
-            (complaint_id, stage_no, role_label, officer_id, period_days, stage_start_at, stage_due_at, is_completed, completed_at, routing_type, notes)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON DUPLICATE KEY UPDATE 
-                officer_id = VALUES(officer_id),
-                is_completed = VALUES(is_completed),
-                completed_at = VALUES(completed_at),
-                notes = VALUES(notes)
-        ";
-        $insertStmt = $this->pdo->prepare($insertSql);
-
-        $planInsertSql = "
-            INSERT INTO complaint_reassignment_plans
-            (complaint_id, current_status, current_officer_id, current_officer_active, proposed_officer_id, proposed_stage_no, calculated_due_at, reassignment_reason, evidence_source, plan_status)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'proposed')
-            ON DUPLICATE KEY UPDATE
-                proposed_officer_id = VALUES(proposed_officer_id),
-                reassignment_reason = VALUES(reassignment_reason),
-                evidence_source = VALUES(evidence_source)
-        ";
-        $planInsertStmt = $this->pdo->prepare($planInsertSql);
-
-        $processed = 0;
-        foreach ($complaints as $c) {
-            $stages = $this->reconstructComplaintRouting($c);
-            foreach ($stages as $s) {
-                $insertStmt->execute([
-                    $s['complaint_id'],
-                    $s['stage_no'],
-                    $s['role_label'],
-                    $s['officer_id'],
-                    $s['period_days'],
-                    $s['stage_start_at'],
-                    $s['stage_due_at'],
-                    $s['is_completed'],
-                    $s['completed_at'],
-                    $s['routing_type'],
-                    $s['notes']
-                ]);
-            }
-
-            // If non-closed and unassigned/inactive, create reassignment plan proposal
-            if (!in_array($c['status'], ['Closed', 'Resolved', 'Rejected'], true)) {
-                $plan = $this->proposeReassignmentForOpenComplaint($c);
-                if ($plan) {
-                    $planInsertStmt->execute([
-                        $plan['complaint_id'],
-                        $plan['current_status'],
-                        $plan['current_officer_id'],
-                        $plan['current_officer_active'],
-                        $plan['proposed_officer_id'],
-                        $plan['proposed_stage_no'],
-                        $plan['calculated_due_at'],
-                        $plan['reassignment_reason'],
-                        $plan['evidence_source']
-                    ]);
+        $limit=max(1,min(500,$limit)); $after=max(0,$after);
+        $q=$this->pdo->prepare("SELECT * FROM complaints WHERE is_deleted=0 AND id>? ORDER BY id LIMIT {$limit}");
+        $q->execute([$after]); $rows=$q->fetchAll(PDO::FETCH_ASSOC);
+        $insert=$this->pdo->prepare("INSERT INTO complaint_calculated_routing
+            (complaint_id,stage_no,role_label,officer_id,period_days,stage_start_at,stage_due_at,is_completed,completed_at,routing_type,notes)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE id=id");
+        $inserted=0; $skipped=0; $last=$after;
+        foreach ($rows as $c) {
+            $stages=$this->reconstructComplaintRouting($c);
+            if (!$stages) $skipped++;
+            $this->pdo->beginTransaction();
+            try {
+                foreach ($stages as $stage) {
+                    $insert->execute(array_values($stage));
+                    $inserted+=(int)$insert->rowCount();
                 }
+                $this->pdo->commit();
+            } catch (Throwable $e) {
+                if ($this->pdo->inTransaction()) $this->pdo->rollBack();
+                throw $e;
             }
-
-            $processed++;
+            $last=(int)$c['id'];
         }
-
-        return $processed;
+        return ['scanned'=>count($rows),'inserted'=>$inserted,'skipped'=>$skipped,'last_id'=>$last];
     }
+
 }
