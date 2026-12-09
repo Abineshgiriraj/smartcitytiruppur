@@ -62,21 +62,34 @@ if ($action === 'search_localities') {
         exit;
     }
     try {
-        // Match the typed prefix of the locality name only, like the legacy portal.
-        // Ward numbers are displayed for disambiguation, not used as search terms.
-        $pattern = strtr($query, ['!' => '!!', '%' => '!%', '_' => '!_']) . '%';
+        // Search the locality name and the displayed ward label, like the legacy list.
+        // Prefer name prefixes, then an exact numeric ward, then other matches.
+        $escaped = strtr($query, ['!' => '!!', '%' => '!%', '_' => '!_']);
+        $prefix = $escaped . '%';
+        $contains = '%' . $escaped . '%';
+        $wardDigits = preg_match('/^(?:ward\\s*[-(]?\\s*)?([0-9]{1,2})\\s*\\)?$/i', $query, $m)
+            ? (int)$m[1] : 0;
+        $wardDigits = ($wardDigits >= 1 && $wardDigits <= 60) ? $wardDigits : 0;
         $stmt = db()->prepare(
             "SELECT DISTINCT TRIM(l.Locality) AS locality_name,
-                    w.id AS ward_id, w.ward_no, z.id AS zone_id, z.zone_no
+                    w.id AS ward_id, w.ward_no, z.id AS zone_id, z.zone_no,
+                    CASE
+                      WHEN LOWER(TRIM(l.Locality)) LIKE LOWER(?) ESCAPE '!' THEN 0
+                      WHEN ? > 0 AND CAST(REGEXP_REPLACE(w.ward_no, '[^0-9]', '') AS UNSIGNED) = ? THEN 1
+                      WHEN LOWER(TRIM(l.Locality)) LIKE LOWER(?) ESCAPE '!' THEN 2
+                      ELSE 3
+                    END AS match_rank
              FROM raw_localitymaster l
              JOIN wards w ON w.id = l.WardsMasterID AND w.is_active = 1
              JOIN zones z ON z.id = w.zone_id AND z.is_active = 1
              WHERE l.Locality IS NOT NULL AND TRIM(l.Locality) <> ''
-               AND LOWER(TRIM(l.Locality)) LIKE LOWER(?) ESCAPE '!'
-             ORDER BY LOWER(locality_name), locality_name, w.ward_no
-             LIMIT 40"
+               AND (LOWER(TRIM(l.Locality)) LIKE LOWER(?) ESCAPE '!'
+                    OR LOWER(CAST(w.ward_no AS CHAR)) LIKE LOWER(?) ESCAPE '!'
+                    OR (? > 0 AND CAST(REGEXP_REPLACE(w.ward_no, '[^0-9]', '') AS UNSIGNED) = ?))
+             ORDER BY match_rank, LOWER(locality_name), locality_name, w.ward_no, w.id"
         );
-        $stmt->execute([$pattern]);
+        $stmt->execute([$prefix, $wardDigits, $wardDigits, $contains,
+            $contains, $contains, $wardDigits, $wardDigits]);
         echo json_encode(['ok' => true, 'localities' => $stmt->fetchAll(PDO::FETCH_ASSOC)],
             JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
     } catch (Throwable $e) {
