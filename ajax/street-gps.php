@@ -62,7 +62,9 @@ if ($action === 'search_localities') {
         exit;
     }
     try {
-        $pattern = '%' . strtr($query, ['!' => '!!', '%' => '!%', '_' => '!_']) . '%';
+        // Match the typed prefix of the locality name only, like the legacy portal.
+        // Ward numbers are displayed for disambiguation, not used as search terms.
+        $pattern = strtr($query, ['!' => '!!', '%' => '!%', '_' => '!_']) . '%';
         $stmt = db()->prepare(
             "SELECT DISTINCT TRIM(l.Locality) AS locality_name,
                     w.id AS ward_id, w.ward_no, z.id AS zone_id, z.zone_no
@@ -70,12 +72,11 @@ if ($action === 'search_localities') {
              JOIN wards w ON w.id = l.WardsMasterID AND w.is_active = 1
              JOIN zones z ON z.id = w.zone_id AND z.is_active = 1
              WHERE l.Locality IS NOT NULL AND TRIM(l.Locality) <> ''
-               AND (TRIM(l.Locality) LIKE ? ESCAPE '!'
-                    OR CAST(w.ward_no AS CHAR) LIKE ? ESCAPE '!')
-             ORDER BY locality_name, w.ward_no
+               AND LOWER(TRIM(l.Locality)) LIKE LOWER(?) ESCAPE '!'
+             ORDER BY LOWER(locality_name), locality_name, w.ward_no
              LIMIT 40"
         );
-        $stmt->execute([$pattern, $pattern]);
+        $stmt->execute([$pattern]);
         echo json_encode(['ok' => true, 'localities' => $stmt->fetchAll(PDO::FETCH_ASSOC)],
             JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
     } catch (Throwable $e) {
