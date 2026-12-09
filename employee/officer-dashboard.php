@@ -216,7 +216,7 @@ include __DIR__ . '/../includes/employee-header.php';
                             <small class="text-muted"><?php echo e($c['mobile_no'] ?: '-'); ?></small>
                         </td>
                         <td><?php echo e($c['category_name']); ?></td>
-                        <td>Zone <?php echo e($c['zone_no']); ?> &bull; Ward <?php echo e($c['ward_no']); ?></td>
+                        <td><?php echo e($c['zone_no'] ?? '—'); ?> &bull; <?php echo e($c['ward_no'] ?? '—'); ?></td>
                         <td>
                             <span class="text-danger fw-medium"><?php echo e($c['reopen_reason'] ?: 'Citizen was not satisfied with the resolution.'); ?></span>
                         </td>
@@ -304,7 +304,7 @@ include __DIR__ . '/../includes/employee-header.php';
                                 <small class="text-muted"><?php echo e($c['department_name']); ?></small>
                             </td>
                             <td>
-                                <div>Zone <?php echo e($c['zone_no']); ?> &bull; Ward <?php echo e($c['ward_no']); ?></div>
+                                <div><?php echo e($c['zone_no'] ?? '—'); ?> &bull; <?php echo e($c['ward_no'] ?? '—'); ?></div>
                             </td>
                             <td>
                                 <span class="badge <?php echo $statusBadgeClass; ?> px-2 py-1"><?php echo e($officerDisplayStatus); ?></span>

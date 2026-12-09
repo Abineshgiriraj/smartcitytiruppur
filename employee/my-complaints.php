@@ -302,7 +302,7 @@ include __DIR__ . '/../includes/employee-header.php';
                                 <div class="text-muted small"><?php echo e($c['department_name']); ?></div>
                             </td>
                             <td>
-                                <div>Zone <?php echo e($c['zone_no']); ?> &bull; Ward <?php echo e($c['ward_no']); ?></div>
+                                <div><?php echo e($c['zone_no'] ?? '—'); ?> &bull; <?php echo e($c['ward_no'] ?? '—'); ?></div>
                                 <?php if ($c['street_name']): ?>
                                     <small class="text-muted"><?php echo e($c['street_name']); ?></small>
                                 <?php endif; ?>
