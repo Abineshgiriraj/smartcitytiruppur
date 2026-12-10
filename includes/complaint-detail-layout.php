@@ -256,6 +256,29 @@ $detailFileSize = static function ($bytes): string {
           <?php endif; endif; ?>
           <div class="scd-detail-wide"><dt>Communication address</dt><dd><?php echo nl2br(e($detailAddress)); ?></dd></div>
         </dl>
+        <!-- citizen-contact-controls:start -->
+        <?php if (!$detailIsStaff && APP_ENV !== 'local'): ?>
+          <div class="small mt-3 border-top pt-3">
+            <?php if (!empty($detailCanManageContact)): ?>
+              <form method="post" action="<?= e(url('complaint-view.php?reference_no='.urlencode((string)$complaint['reference_no']))) ?>">
+                <?= csrf_field() ?>
+                <input type="hidden" name="reference_no" value="<?= e($complaint['reference_no']) ?>">
+                <?php if ($detailCitizenContactPublic): ?>
+                  <p class="mb-2 text-muted">Your phone number and email are currently shared publicly.</p>
+                  <button type="submit" name="citizen_contact_sharing" value="disable" class="btn btn-sm btn-outline-secondary">Stop public contact sharing</button>
+                <?php else: ?>
+                  <p class="mb-2 text-muted">Your contact details are visible to you after verification. Public sharing is optional.</p>
+                  <label class="d-block mb-2"><input type="checkbox" name="contact_consent" value="1" required> I agree to display my phone number and email (if provided) to anyone viewing this complaint.</label>
+                  <button type="submit" name="citizen_contact_sharing" value="enable" class="btn btn-sm btn-outline-primary">Share my contact details publicly</button>
+                <?php endif; ?>
+              </form>
+            <?php else: ?>
+              <p class="mb-1 text-muted"><?= $detailCitizenContactPublic ? 'The citizen has chosen to share these contact details.' : 'Citizen contact details are protected.' ?></p>
+              <a class="fw-semibold" href="<?= e(url('complaint-status.php?search_type=mobile')) ?>">Verify your mobile number to view or manage your contact details</a>
+            <?php endif; ?>
+          </div>
+        <?php endif; ?>
+        <!-- citizen-contact-controls:end -->
       </section>
 
       <style>
