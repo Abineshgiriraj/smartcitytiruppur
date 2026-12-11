@@ -21,7 +21,7 @@ try{
         $inactive[$id]=['pending'=>false,'history'=>false,'refs'=>[],'linked'=>$o['user_id']!==null && (int)$o['user_id']!==0];
     }
     $historySources=['complaints'=>'assigned_officer_id','complaint_assignments'=>'officer_id','complaint_escalations'=>'officer_id'];
-    $required=array_keys($historySources);
+    
     $columns=$pdo->query("SELECT c.TABLE_NAME,c.COLUMN_NAME FROM information_schema.COLUMNS c
         JOIN information_schema.TABLES t ON t.TABLE_SCHEMA=c.TABLE_SCHEMA AND t.TABLE_NAME=c.TABLE_NAME AND t.TABLE_TYPE='BASE TABLE'
         WHERE c.TABLE_SCHEMA=DATABASE() ORDER BY c.TABLE_NAME,c.ORDINAL_POSITION")->fetchAll(PDO::FETCH_ASSOC);
@@ -52,12 +52,12 @@ try{
     }
     $stats=['total_officers'=>count($officers),'active_officers'=>$active,'inactive_officers'=>count($inactive),'other_status_records'=>$other,
         'inactive_with_pending_complaints'=>0,'inactive_with_history_no_pending'=>0,'inactive_other_detected_dependencies'=>0,'inactive_no_detected_dependencies'=>0];
-    $refs=[];$reviewIds=[];
+    $refs=[];
     foreach($inactive as $id=>$o){
         if($o['pending'])$stats['inactive_with_pending_complaints']++;
         elseif($o['history'])$stats['inactive_with_history_no_pending']++;
         elseif($o['linked']||$o['refs'])$stats['inactive_other_detected_dependencies']++;
-        else{$stats['inactive_no_detected_dependencies']++;$reviewIds[]=$id;}
+        else{$stats['inactive_no_detected_dependencies']++;}
         foreach($o['refs'] as $label=>$v)$refs[$label]=($refs[$label]??0)+1;
         if($o['linked'])$refs['officers.user_id (linked account)']=($refs['officers.user_id (linked account)']??0)+1;
     }

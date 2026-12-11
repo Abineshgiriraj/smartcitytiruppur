@@ -752,7 +752,7 @@ include __DIR__ . '/../includes/employee-header.php';
                                         </span>
                                         <?php if ($row['linked_officer_id']): ?>
                                             <div class="mt-1 small text-success fw-semibold">
-                                                <i class="bi bi-link-45deg"></i> Officer #<?php echo (int)$row['linked_officer_id']; ?>: <?php echo e($row['linked_officer_name']); ?> 
+                                                <i class="bi bi-link-45deg"></i> Officer #<?php echo (int)$row['linked_officer_id']; ?>: <?php echo e($row['linked_officer_name']); ?> <?php if((int)$row['linked_officer_active']!==1):?><span class="badge text-bg-secondary">Inactive officer</span><?php endif;?> 
                                                 <span class="text-muted">(<?php echo e($row['linked_designation']); ?>)</span>
                                             </div>
                                         <?php elseif (in_array($row['role'], ['Field Officer', 'Officer'], true)): ?>
