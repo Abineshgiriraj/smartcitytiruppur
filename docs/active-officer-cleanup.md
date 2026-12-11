@@ -1,0 +1,7 @@
+# Active officer working views and cleanup audit
+
+Operational officer counts, designations, ward mapping and inspector searches use active officers. Active login counts require an active personal officer account; they do not establish OTP delivery or routing authority. The directory has separate inactive-with-complaint-history and inactive-with-pending-work views. Direct scoped historical profile links remain available. Existing legacy escalation rules with inactive officers remain visible under the issue filter, not silently removed. Active user accounts are not deleted or disabled.
+
+Run locally: `php tools/audit_inactive_officers.php --expect-db=smartcitytiruppur`. It reads the actual database in a read-only transaction, classifies inactive officers into mutually exclusive groups and discovers declared foreign keys plus officer-ID-like columns. This is a conservative audit, not proof of deletion safety. It includes deleted complaint references, and requires further review of raw legacy employee IDs, JSON and external dependencies. It never deletes records. No schema migration.
+
+Test active counts, search, designation POST for inactive record (must reject), historical complaint views, inactive pending transfer links, inactive legacy escalation issue filter and existing role scopes. Do not run destructive tests on live. Existing allocation and escalation logic remains unchanged.

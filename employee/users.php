@@ -425,7 +425,7 @@ if (!in_array($accountRole, $roleOptions, true)) $accountRole = '';
 $designationOptions = db()->query("
     SELECT DISTINCT o.designation
     FROM officers o JOIN users u ON u.id = o.user_id
-    WHERE o.designation IS NOT NULL AND TRIM(o.designation) <> ''
+    WHERE o.is_active=1 AND u.is_active=1 AND o.designation IS NOT NULL AND TRIM(o.designation) <> ''
     ORDER BY o.designation
 ")->fetchAll(PDO::FETCH_COLUMN);
 if (!in_array($officerDesignation, $designationOptions, true)) $officerDesignation = '';
@@ -465,7 +465,7 @@ $userPage = min($pageCount, max(1, (int)$readFilter('page')));
 $offset = ($userPage - 1) * $pageSize;
 $usersQuery = db()->prepare("
     SELECT u.*, d.department_name, z.zone_no, w.ward_no,
-           o.id as linked_officer_id, o.officer_name as linked_officer_name, o.designation as linked_designation
+           o.id as linked_officer_id, o.officer_name as linked_officer_name, o.designation as linked_designation, o.is_active as linked_officer_active
     FROM users u
     LEFT JOIN departments d ON d.id = u.department_id
     LEFT JOIN zones z ON z.id = u.zone_id

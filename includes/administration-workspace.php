@@ -5,7 +5,9 @@ declare(strict_types=1);
 function administration_links(string $section): array {
     return match($section) {
       'officers'=>[
-        ['officers.php','officers','Find officers','Search current and historical staff.'],
+        ['officers.php','officers','Active officers','Search current municipal staff.'],
+        ['officers.php?status=inactive','officers','Complaint history officers','View inactive officers retained for past complaints.'],
+        ['officers.php?status=pending_inactive','officers','Inactive with pending work','Review assignments requiring handover.'],
         ['masters.php?section=officers','officer-master','Add officer','Create a municipal officer profile.'],
         ['masters.php?section=mappings','officer-mapping','Responsibilities','Assign departments, categories and wards.'],
         ['officer-transfer.php','officer-transfer','Transfer & retirement','Hand over pending work and review departures.'],

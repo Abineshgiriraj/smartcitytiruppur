@@ -18,10 +18,10 @@ $search = substr($search, 0, 100);
 $pdo = db();
 $totals = $pdo->query(
     "SELECT
-        (SELECT COUNT(*) FROM officers) AS officers,
-        (SELECT COUNT(*) FROM officers WHERE TRIM(COALESCE(officer_name,''))='') AS unnamed_officers,
-        (SELECT COUNT(*) FROM officers WHERE user_id IS NOT NULL) AS linked_officers,
-        (SELECT COUNT(*) FROM officer_ward_map) AS ward_mappings,
+        (SELECT COUNT(*) FROM officers WHERE is_active=1) AS officers,
+        (SELECT COUNT(*) FROM officers WHERE is_active=1 AND TRIM(COALESCE(officer_name,''))='') AS unnamed_officers,
+        (SELECT COUNT(*) FROM officers o JOIN users u ON u.id=o.user_id WHERE o.is_active=1 AND u.is_active=1 AND u.role IN ('Officer','Field Officer')) AS linked_officers,
+        (SELECT COUNT(*) FROM officer_ward_map m JOIN officers o ON o.id=m.officer_id JOIN wards w ON w.id=m.ward_id JOIN zones z ON z.id=w.zone_id WHERE o.is_active=1 AND w.is_active=1 AND z.is_active=1) AS ward_mappings,
         (SELECT COUNT(*) FROM department_allocations WHERE is_active=1) AS allocation_rules,
         (SELECT COUNT(*) FROM escalation_officer_levels WHERE is_active=1) AS stage_rules,
         (SELECT COUNT(*) FROM escalation_officer_levels el JOIN officers o ON o.id=el.officer_id
@@ -110,7 +110,7 @@ if ($selectedCategory && $selectedWard) {
 }
 
 $officerRows = [];
-if (mb_strlen($search) >= 2) {
+if (mb_strlen($search) >= 2 || ctype_digit($search)) {
     $like='%' . $search . '%';
     $s = $pdo->prepare(
         'SELECT o.id,o.officer_name,o.designation,o.is_active,u.full_name AS employee_account,
@@ -119,7 +119,7 @@ if (mb_strlen($search) >= 2) {
           (SELECT COUNT(*) FROM officer_ward_map m WHERE m.officer_id=o.id) AS wards,
           (SELECT COUNT(*) FROM escalation_officer_levels el WHERE el.officer_id=o.id AND el.is_active=1) AS stages
          FROM officers o LEFT JOIN users u ON u.id=o.user_id
-         WHERE o.officer_name LIKE ? OR CAST(o.id AS CHAR) = ?
+         WHERE o.is_active=1 AND (o.officer_name LIKE ? OR CAST(o.id AS CHAR) = ?)
          ORDER BY o.officer_name,o.id LIMIT 60'
     );
     $s->execute([$like,$search]);
@@ -133,12 +133,12 @@ include __DIR__ . '/../includes/employee-header.php';
 <details class="card content-card p-3 mb-3"><summary class="fw-semibold">Technical officer and mapping statistics</summary>
 <div class="row g-3 mb-4">
   <?php foreach ([
-      ['Officers','officers','bi-people'],
-      ['Unnamed Officers','unnamed_officers','bi-exclamation-triangle'],
-      ['Linked Accounts','linked_officers','bi-person-check'],
-      ['Ward Mappings','ward_mappings','bi-geo-alt'],
+      ['Active officers','officers','bi-people'],
+      ['Unnamed active officers','unnamed_officers','bi-exclamation-triangle'],
+      ['Active officers with eligible login','linked_officers','bi-person-check'],
+      ['Active officer ward mappings','ward_mappings','bi-geo-alt'],
       ['Active Exact Rules','allocation_rules','bi-diagram-2'],
-      ['Inactive Stage Officers','stage_inactive_officers','bi-person-x'],
+      ['Active legacy rules with inactive officer','stage_inactive_officers','bi-person-x'],
   ] as [$title,$key,$symbol]): ?>
   <div class="col-6 col-xl-2">
     <div class="card content-card p-3 h-100">
@@ -227,7 +227,7 @@ include __DIR__ . '/../includes/employee-header.php';
     <table class="table table-hover align-middle">
       <thead><tr><th>ID</th><th>Officer</th><th>Designation</th><th>Linked User</th><th>Departments</th><th>Categories</th><th>Wards</th><th>Stages</th><th>Active</th></tr></thead>
       <tbody>
-        <?php if (!$officerRows): ?><tr><td colspan="9" class="text-muted"><?php echo $search === '' ? 'Search for an officer to inspect their mapping counts.' : 'No matching officers found.'; ?></td></tr><?php endif; ?>
+        <?php if (!$officerRows): ?><tr><td colspan="9" class="text-muted"><?php echo $search === '' ? 'Search for an active officer to inspect their mapping counts.' : 'No matching officers found.'; ?></td></tr><?php endif; ?>
         <?php foreach ($officerRows as $officer): ?>
           <tr><td><?php echo (int)$officer['id']; ?></td><td class="fw-semibold"><?php echo e($officer['officer_name']); ?></td>
             <td><?php echo e($officer['designation'] ?: '—'); ?></td>

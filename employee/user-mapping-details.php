@@ -92,11 +92,11 @@ if ($searched) {
                        FROM officer_ward_map wm JOIN wards w ON w.id=wm.ward_id
                       WHERE wm.officer_id=o.id) AS mapped_wards
                  FROM officers o
-                 WHERE EXISTS (SELECT 1 FROM officer_department_map dm
+                 WHERE o.is_active=1 AND EXISTS (SELECT 1 FROM officer_department_map dm
                                WHERE dm.officer_id=o.id AND dm.department_id=?)
                    AND EXISTS (SELECT 1 FROM officer_category_map cm
                                WHERE cm.officer_id=o.id AND cm.category_id=?)
-                 ORDER BY o.is_active DESC,o.officer_name,o.id LIMIT 200"
+                 ORDER BY o.officer_name,o.id LIMIT 200"
             );
             $stmt->execute([$wardId, $departmentId, $categoryId]);
             $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);

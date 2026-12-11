@@ -9,8 +9,16 @@ $params = [];
 $where = ['1=1'];
 $profileId=max(0,(int)($_GET['profile']??0));
 $status=(string)($_GET['status']??($profileId?'all':'active'));
-if(!in_array($status,['active','inactive','all'],true))$status='active';
-if($status!=='all')$where[]='o.is_active='.($status==='active'?'1':'0');
+if(!in_array($status,['active','inactive','pending_inactive','all'],true))$status='active';
+// A direct profile link may still resolve historical records within the original role scope.
+if($status==='all' && !$profileId)$status='active';
+$historyCondition="(EXISTS(SELECT 1 FROM complaints hc WHERE hc.assigned_officer_id=o.id)
+ OR EXISTS(SELECT 1 FROM complaint_assignments ha WHERE ha.officer_id=o.id)
+ OR EXISTS(SELECT 1 FROM complaint_escalations he WHERE he.officer_id=o.id))";
+$pendingCondition="EXISTS(SELECT 1 FROM complaints pc WHERE pc.assigned_officer_id=o.id AND pc.is_deleted=0 AND pc.status NOT IN ('Closed','Resolved','Rejected'))";
+if($status==='active')$where[]='o.is_active=1';
+elseif($status==='inactive'){$where[]='o.is_active=0';$where[]=$historyCondition;}
+elseif($status==='pending_inactive'){$where[]='o.is_active=0';$where[]=$pendingCondition;}
 $page=max(1,(int)($_GET['page']??1));$perPage=50;
 if($profileId){$where[]='o.id=?';$params[]=$profileId;}
 if ($search !== '') {
@@ -51,19 +59,21 @@ if($profile && $global){
 }
 $summary=null;
 if($global){$summary=db()->query("SELECT COUNT(*) total,SUM(is_active=1) active,SUM(is_active=0) inactive,
+    SUM(is_active=0 AND {$historyCondition}) historical_with_complaints,
+    SUM(is_active=0 AND {$pendingCondition}) inactive_pending,
     SUM(is_active=1 AND NOT EXISTS(SELECT 1 FROM users u WHERE u.id=o.user_id AND u.is_active=1 AND u.role IN ('Officer','Field Officer'))) login_issues,
     SUM(is_active=1 AND (TRIM(COALESCE(o.designation,''))='' OR NOT EXISTS(SELECT 1 FROM officer_department_map m WHERE m.officer_id=o.id))) setup_issues
     FROM officers o")->fetch(PDO::FETCH_ASSOC);}
 include __DIR__ . '/../includes/employee-header.php';
 ?>
-<?php require_once __DIR__.'/../includes/administration-workspace.php'; administration_workspace($user,'officers','officers.php','Find and manage officers','Search active employees first. Open a profile to see actual responsibilities, complaint workload and login status.'); ?>
+<?php require_once __DIR__.'/../includes/administration-workspace.php'; administration_workspace($user,'officers',$status==='inactive'?'officers.php?status=inactive':($status==='pending_inactive'?'officers.php?status=pending_inactive':'officers.php'),'Find and manage officers','Search active employees first. Open a profile to see actual responsibilities, complaint workload and login status.'); ?>
 
 <?php if($summary):?>
 <div class="row g-2 mb-3">
-<?php foreach([['Active officers','active'],['Historical / inactive','inactive'],['Active without eligible login','login_issues'],['Active missing title or department','setup_issues']] as [$label,$key]):?>
+<?php foreach([['Active officers','active'],['Inactive with complaint history','historical_with_complaints'],['Active without eligible login','login_issues'],['Active missing title or department','setup_issues']] as [$label,$key]):?>
 <div class="col-6 col-xl-3"><div class="adw-kpi"><span class="small"><?=e($label)?></span><strong><?=number_format((int)$summary[$key])?></strong></div></div>
 <?php endforeach;?>
-</div><?php endif;?>
+</div><p class="small text-muted">Inactive officers with current pending work: <a href="<?=e(url('employee/officers.php?status=pending_inactive'))?>"><?=number_format((int)$summary['inactive_pending'])?></a>. Other inactive profiles are retained in the database but excluded from this working directory.</p><?php endif;?>
 <?php if($profileId):?>
 <div class="card content-card p-3 mb-3 adw-profile">
 <a href="<?=e(url('employee/officers.php'))?>" class="small mb-2">← Back to directory</a>
@@ -75,10 +85,10 @@ include __DIR__ . '/../includes/employee-header.php';
 <?php foreach($profileMaps as $name=>$rows):?><details class="border rounded p-2 mb-2" open><summary class="fw-semibold"><?=e($name)?> (<?=count($rows)?>)</summary>
 <?php if(!$rows):?><p class="small text-muted mb-0">No responsibility recorded.</p><?php else:?><ul class="small mt-2"><?php foreach($rows as $row):?><li><?=e($row['label'])?><?= $row['is_active']?'':' — inactive master record' ?></li><?php endforeach;?></ul><?php endif;?></details><?php endforeach;?>
 <div class="d-flex gap-2 flex-wrap mt-3"><?php
-administration_task_link($user,'masters.php?section=mappings&officer_id='.$profileId,'officer-mapping','Manage responsibilities');
-administration_task_link($user,'officer-transfer.php?source='.$profileId,'officer-transfer','Review handover');
+if((int)$profile['is_active']===1) administration_task_link($user,'masters.php?section=mappings&officer_id='.$profileId,'officer-mapping','Manage responsibilities');
+if((int)$profile['is_active']===1 || (int)$profile['pending']>0) administration_task_link($user,'officer-transfer.php?source='.$profileId,'officer-transfer','Review handover');
 administration_task_link($user,'users.php?user_search='.rawurlencode((string)$profile['officer_name']),'users','Find login account');
-administration_task_link($user,'master-control.php?tab=designations&q='.rawurlencode((string)$profile['officer_name']),'advanced-masters','Review designation');
+if((int)$profile['is_active']===1) administration_task_link($user,'master-control.php?tab=designations&q='.$profileId,'advanced-masters','Review designation');
 ?></div>
 <p class="small text-muted mt-2 mb-0">Recorded responsibilities and login status do not establish official escalation authorization. Use Allocation & Review to test specific routing.</p>
 <?php endif;endif;?>
@@ -87,7 +97,7 @@ administration_task_link($user,'master-control.php?tab=designations&q='.rawurlen
 <div class="card content-card p-4">
   <form method="get" class="row g-2 mb-4">
     <div class="col-lg-6"><label for="officerSearch" class="form-label">Find officer</label><input class="form-control" id="officerSearch" name="q" value="<?php echo e($search); ?>" placeholder="Search by name, designation or ID"></div>
-    <div class="col-md-3"><label for="status" class="form-label">Officer status</label><select name="status" id="status" class="form-select"><?php foreach(['active'=>'Active','inactive'=>'Inactive / historical','all'=>'All records'] as $k=>$label):?><option value="<?=$k?>" <?=($status===$k?'selected':'' )?>><?=e($label)?></option><?php endforeach;?></select></div>
+    <div class="col-md-3"><label for="status" class="form-label">Officer status</label><select name="status" id="status" class="form-select"><?php foreach(['active'=>'Active officers','inactive'=>'Inactive with complaint history','pending_inactive'=>'Inactive with pending complaints'] as $k=>$label):?><option value="<?=$k?>" <?=($status===$k?'selected':'' )?>><?=e($label)?></option><?php endforeach;?></select></div>
     <div class="col-auto align-self-end"><button class="btn btn-primary" type="submit"><i class="bi bi-search me-1"></i> Search</button></div>
     <div class="col-auto align-self-end"><a class="btn btn-outline-secondary" href="<?php echo e(url('employee/officers.php')); ?>">Clear</a></div>
   </form>
@@ -99,8 +109,8 @@ administration_task_link($user,'master-control.php?tab=designations&q='.rawurlen
     <td><?php echo $row['designation'] ? e($row['designation']) : '<span class="text-warning">Not recorded</span>'; ?></td>
     <td><?php echo (int)$row['departments']; ?></td><td><?php echo (int)$row['categories']; ?></td><td><?php echo (int)$row['wards']; ?></td>
     <?php if($global):?><td><?=(int)$row['pending']?></td><td><?=($row['login_ready']?'Active':'Check login')?></td><?php endif;?>
-    <td><span class="badge <?php echo (int)$row['is_active'] === 1 ? 'text-bg-success' : 'text-bg-secondary'; ?>"><?php echo (int)$row['is_active'] === 1 ? 'Active' : 'Inactive'; ?></span></td>
-    <?php if(in_array($user['role'],['Super Admin','Admin'],true)&&role_feature_allowed($user,'officer-transfer')&&can_access_permission($user,'masters.manage')&&can_access_permission($user,'complaints.update')):?><td><a class="btn btn-sm btn-outline-primary" href="<?=e(url('employee/officer-transfer.php?source='.(int)$row['id']))?>">Transfer</a></td><?php endif;?>
+    <td><span class="badge <?php echo (int)$row['is_active'] === 1 ? 'text-bg-success' : 'text-bg-secondary'; ?>"><?php echo (int)$row['is_active'] === 1 ? 'Active' : 'Inactive'; ?></span><?php if($global && !(int)$row['is_active'] && (int)$row['pending']>0):?><div class="small text-danger">Pending work — review transfer</div><?php endif;?></td>
+    <?php if(in_array($user['role'],['Super Admin','Admin'],true)&&role_feature_allowed($user,'officer-transfer')&&can_access_permission($user,'masters.manage')&&can_access_permission($user,'complaints.update')):?><td><?php if((int)$row['is_active']===1 || (int)$row['pending']>0):?><a class="btn btn-sm btn-outline-primary" href="<?=e(url('employee/officer-transfer.php?source='.(int)$row['id']))?>">Transfer</a><?php else: ?><span class="text-muted small">Historical only</span><?php endif;?></td><?php endif;?>
   </tr><?php endforeach; ?>
   </tbody></table>
   </div><p class="text-muted small mb-0 mt-3">Showing <?=($total?$offset+1:0)?>–<?=min($offset+$perPage,$total)?> of <?=$total?> records. Historical records are retained.</p>

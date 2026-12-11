@@ -30,14 +30,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             throw new RuntimeException('Select a valid officer and enter an official designation (maximum 100 bytes).');
         }
         $pdo = db();
-        $find = $pdo->prepare('SELECT officer_name, designation FROM officers WHERE id=? LIMIT 1');
+        $find = $pdo->prepare('SELECT officer_name, designation FROM officers WHERE id=? AND is_active=1 LIMIT 1');
         $find->execute([$officerId]);
         $before = $find->fetch(PDO::FETCH_ASSOC);
-        if (!$before) throw new RuntimeException('Officer does not exist.');
+        if (!$before) throw new RuntimeException('Active officer not found. Historical profiles are read-only here.');
 
         // Only the human-reviewed officer title changes. No escalation rule or assignment is updated.
         if ((string)($before['designation'] ?? '') !== $designation) {
-            $update = $pdo->prepare('UPDATE officers SET designation=?, updated_at=NOW() WHERE id=?');
+            $update = $pdo->prepare('UPDATE officers SET designation=?, updated_at=NOW() WHERE id=? AND is_active=1');
             $update->execute([$designation, $officerId]);
             audit_log((int)$user['id'], 'officer_designation_updated', 'officer', $officerId, [
                 'officer_name' => $before['officer_name'],
@@ -54,12 +54,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 $totals = db()->query(
     "SELECT
-        (SELECT COUNT(*) FROM officers) AS officer_total,
-        (SELECT COUNT(*) FROM officers WHERE designation IS NULL OR TRIM(designation)='') AS missing_titles,
+        (SELECT COUNT(*) FROM officers WHERE is_active=1) AS officer_total,
+        (SELECT COUNT(*) FROM officers WHERE is_active=1 AND (designation IS NULL OR TRIM(designation)='')) AS missing_titles,
         (SELECT COUNT(*) FROM users) AS users_total,
-        (SELECT COUNT(*) FROM officers WHERE user_id IS NOT NULL) AS linked_officers,
+        (SELECT COUNT(*) FROM officers o JOIN users u ON u.id=o.user_id WHERE o.is_active=1 AND u.is_active=1 AND u.role IN ('Officer','Field Officer')) AS linked_officers,
         (SELECT COUNT(*) FROM escalation_officer_levels WHERE is_active=1) AS escalation_rules,
-        (SELECT COUNT(*) FROM officer_ward_map) AS ward_mappings"
+        (SELECT COUNT(*) FROM officer_ward_map m JOIN officers o ON o.id=m.officer_id JOIN wards w ON w.id=m.ward_id JOIN zones z ON z.id=w.zone_id WHERE o.is_active=1 AND w.is_active=1 AND z.is_active=1) AS ward_mappings"
 )->fetch(PDO::FETCH_ASSOC);
 
 $rows = [];
@@ -67,18 +67,19 @@ $search = trim((string)($_GET['q'] ?? ''));
 if (strlen($search) > 100) $search = substr($search, 0, 100);
 $categoryId = max(0, (int)($_GET['category_id'] ?? 0));
 $groupCounts = [];
+$ruleScope = ($_GET['rule_scope'] ?? '') === 'issues' ? 'issues' : 'active';
 
 switch ($tab) {
     case 'designations':
         $query = db()->prepare(
             "SELECT o.id,o.officer_name,o.designation,o.is_active, u.full_name AS linked_user
              FROM officers o LEFT JOIN users u ON u.id=o.user_id
-             WHERE (?='' OR o.officer_name LIKE ? OR o.designation LIKE ?)
+             WHERE o.is_active=1 AND (?='' OR o.officer_name LIKE ? OR o.designation LIKE ? OR CAST(o.id AS CHAR)=?)
              ORDER BY CASE WHEN o.designation IS NULL OR TRIM(o.designation)='' THEN 0 ELSE 1 END,
                       o.officer_name LIMIT 200"
         );
         $like = '%' . $search . '%';
-        $query->execute([$search, $like, $like]);
+        $query->execute([$search, $like, $like, $search]);
         $rows = $query->fetchAll(PDO::FETCH_ASSOC);
         break;
 
@@ -90,10 +91,10 @@ switch ($tab) {
                  (SELECT COUNT(*) FROM officer_ward_map m WHERE m.officer_id=o.id) AS wards,
                  (SELECT COUNT(*) FROM escalation_officer_levels el WHERE el.officer_id=o.id AND el.is_active=1) AS stages
              FROM officers o
-             WHERE (?='' OR o.officer_name LIKE ?)
+             WHERE o.is_active=1 AND (?='' OR o.officer_name LIKE ? OR o.designation LIKE ? OR CAST(o.id AS CHAR)=?)
              ORDER BY o.officer_name LIMIT 200"
         );
-        $query->execute([$search, '%' . $search . '%']);
+        $query->execute([$search, '%' . $search . '%', '%' . $search . '%', $search]);
         $rows = $query->fetchAll(PDO::FETCH_ASSOC);
         break;
 
@@ -105,8 +106,8 @@ switch ($tab) {
              LEFT JOIN departments d ON d.id=u.department_id
              LEFT JOIN zones z ON z.id=u.zone_id
              LEFT JOIN wards w ON w.id=u.ward_id
-             LEFT JOIN officers o ON o.user_id=u.id
-             WHERE (?='' OR u.full_name LIKE ? OR o.officer_name LIKE ?)
+             JOIN officers o ON o.user_id=u.id AND o.is_active=1
+             WHERE u.is_active=1 AND u.role IN ('Officer','Field Officer') AND (?='' OR u.full_name LIKE ? OR o.officer_name LIKE ?)
              ORDER BY u.full_name LIMIT 200"
         );
         $query->execute([$search, '%' . $search . '%', '%' . $search . '%']);
@@ -133,14 +134,14 @@ switch ($tab) {
                 JOIN complaint_categories cc ON cc.id=el.category_id
                 JOIN departments d ON d.id=cc.department_id
                 JOIN officers o ON o.id=el.officer_id
-                WHERE (?=0 OR cc.id=?)
-                ORDER BY d.department_name,cc.category_name,el.level_no LIMIT 300";
+                WHERE (?=0 OR cc.id=?) AND " . ($ruleScope==='issues' ? 'el.is_active=1 AND o.is_active<>1' : 'el.is_active=1 AND o.is_active=1') . "
+                ORDER BY d.department_name,cc.category_name,el.level_no,el.id LIMIT 300";
         $stmt = db()->prepare($sql);
         $stmt->execute([$categoryId, $categoryId]);
         $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
         $groupCounts = db()->query(
             "SELECT el.level_no,COUNT(*) AS rules,
-                    SUM(o.is_active=0) AS inactive_officers,
+                    SUM(o.is_active<>1) AS inactive_officers,
                     SUM(o.designation IS NULL OR TRIM(o.designation)='') AS missing_designations
              FROM escalation_officer_levels el JOIN officers o ON o.id=el.officer_id
              WHERE el.is_active=1 GROUP BY el.level_no ORDER BY el.level_no"
@@ -176,18 +177,19 @@ include __DIR__ . '/../includes/employee-header.php';
     </a>
   </div>
 </div>
+<div class="adw-help mb-3"><strong>Working view:</strong> Officer lists and headline counts exclude inactive historical profiles. Past complaints remain unchanged. <?php if(role_feature_allowed($user,'officers')): ?><a href="<?=e(url('employee/officers.php?status=inactive'))?>">View inactive officers with complaint history</a> · <a href="<?=e(url('employee/officers.php?status=pending_inactive'))?>">Check inactive officers with pending complaints</a><?php endif; ?></div>
 <div class="row g-3 mb-4">
   <?php foreach ([
-      ['Officers','officer_total','bi-people'],
-      ['Missing Designations','missing_titles','bi-exclamation-circle'],
-      ['Linked Employee Accounts','linked_officers','bi-person-check'],
-      ['Ward Mappings','ward_mappings','bi-geo'],
+      ['Active officers','officer_total','bi-people'],
+      ['Active officers missing titles','missing_titles','bi-exclamation-circle'],
+      ['Active officers with eligible login','linked_officers','bi-person-check'],
+      ['Active officer ward mappings','ward_mappings','bi-geo'],
   ] as [$label,$key,$icon]): ?>
     <div class="col-6 col-xl-3">
       <div class="card admin-metric h-100">
         <div class="admin-metric-top"><span><?php echo e($label); ?></span><i class="bi <?php echo e($icon); ?> fs-4 text-primary"></i></div>
         <div class="admin-metric-value"><?php echo number_format((int)($totals[$key] ?? 0)); ?></div>
-        <div class="admin-metric-caption">Current Smart City database</div>
+        <div class="admin-metric-caption">Current operational records</div>
       </div>
     </div>
   <?php endforeach; ?>
@@ -206,7 +208,7 @@ include __DIR__ . '/../includes/employee-header.php';
   <div class="alert alert-warning border-0">
     <strong>Official role verification required.</strong> Escalation configuration labels are not verified officer titles.
     Only enter a designation after checking the authorized personnel record.
-    Saving a designation will update that officer's <code>officers.designation</code> field only.
+    Only active officer designations can be edited here. A title change may affect routing eligibility; verify the official title and review allocation after saving.
   </div>
 <?php elseif ($tab==='roles'): ?>
   <div class="alert alert-info border-0">
@@ -228,7 +230,7 @@ include __DIR__ . '/../includes/employee-header.php';
   <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
     <div>
       <h2 class="admin-panel-heading"><?php echo e($tabs[$tab][0]); ?></h2>
-      <p class="admin-panel-subtitle mb-0"><?php echo count($rows); ?> rows shown<?php echo $tab==='escalations' ? ' (up to 300; filter by category ID)' : ''; ?></p>
+      <p class="admin-panel-subtitle mb-0"><?php echo count($rows); ?> rows shown<?php echo $tab==='escalations' ? ' (up to 300; filter by category ID)' : (in_array($tab,['designations','officers','users'],true)?' (up to 200; use search)':''); ?></p>
     </div>
     <?php if (in_array($tab,['designations','officers','users'],true)): ?>
       <form method="get" class="d-flex gap-2">
@@ -238,7 +240,7 @@ include __DIR__ . '/../includes/employee-header.php';
       </form>
     <?php elseif ($tab==='escalations'): ?>
       <form method="get" class="d-flex gap-2 align-items-center">
-        <input type="hidden" name="tab" value="escalations">
+        <input type="hidden" name="tab" value="escalations"><select name="rule_scope" class="form-select form-select-sm" aria-label="Rule scope"><option value="active" <?=$ruleScope==='active'?'selected':''?>>Active rules and officers</option><option value="issues" <?=$ruleScope==='issues'?'selected':''?>>Inactive officer rule issues</option></select>
         <input class="form-control form-control-sm" type="number" min="0" name="category_id" aria-label="Category ID" placeholder="Category ID" value="<?php echo $categoryId ?: ''; ?>">
         <button class="btn btn-sm btn-outline-primary" type="submit">Filter</button>
       </form>
@@ -298,7 +300,7 @@ include __DIR__ . '/../includes/employee-header.php';
             <td class="fw-semibold"><?php echo e($row['full_name']); ?></td>
             <td><?php echo e($row['role']); ?></td>
             <td><?php echo e($row['department_name'] ?: '—'); ?></td>
-            <td><?php echo e(($row['zone_no'] ? 'Zone ' . $row['zone_no'] : '—') . ($row['ward_no'] ? ' / Ward ' . $row['ward_no'] : '')); ?></td>
+            <td><?php echo e(($row['zone_no'] ? $row['zone_no'] : '—') . ($row['ward_no'] ? ' / ' . $row['ward_no'] : '')); ?></td>
             <td><?php echo e($row['officer_name'] ?: 'Not linked'); ?></td>
             <td><?php echo (int)$row['is_active']===1 ? 'Active' : 'Inactive'; ?></td>
           </tr><?php endforeach; ?>
