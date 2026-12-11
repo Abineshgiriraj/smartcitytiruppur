@@ -50,8 +50,8 @@ function icts_zone_source_data(array $rows, array $emptyZones=[]): array {
 function icts_zone_source_escape($value): string {
     return htmlspecialchars((string)$value,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
 }
-function icts_zone_source_tables(array $data): void {
-    $fields=icts_zone_source_fields(); $esc='icts_zone_source_escape';
+function icts_zone_source_tables(array $data,?array $customFields=null,bool $showSerial=true): void {
+    $fields=$customFields??icts_zone_source_fields(); $esc='icts_zone_source_escape';
     $number=static function(array $r) use ($fields,$esc): void {
         foreach ($fields as $key=>$label) echo '<td class="zs-num">'.$esc((int)($r[$key]??0)).'</td>';
     };
@@ -61,14 +61,14 @@ function icts_zone_source_tables(array $data): void {
       <section class="zs-section">
         <h3 class="zs-heading"><?= $esc($g['label']) ?></h3>
         <div class="zs-scroll"><table class="zs-table">
-          <thead><tr><th class="zs-serial" scope="col">S.No</th><th class="zs-source" scope="col">Complaint Source</th>
+          <thead><tr><?php if($showSerial):?><th class="zs-serial" scope="col">S.No</th><?php endif;?><th class="zs-source" scope="col">Complaint Source</th>
             <?php foreach ($fields as $label): ?><th class="zs-num" scope="col"><?= $esc($label) ?></th><?php endforeach; ?></tr></thead>
           <tbody>
           <?php foreach ($g['rows'] as $i=>$row): ?>
-            <tr><td class="zs-serial"><?= $i+1 ?></td><td><?= $esc($row['label']) ?></td><?php $number($row); ?></tr>
+            <tr><?php if($showSerial):?><td class="zs-serial"><?= $i+1 ?></td><?php endif;?><td><?= $esc($row['label']) ?></td><?php $number($row); ?></tr>
           <?php endforeach; ?>
-          <?php if (!$g['rows']): ?><tr><td colspan="8">No complaints match the selected filters for this zone.</td></tr><?php endif; ?>
-          <tr class="zs-total"><th scope="row" colspan="2"><?= $esc($g['label']) ?> Total</th><?php $number($g['total']); ?></tr>
+          <?php if (!$g['rows']): ?><tr><td colspan="<?= count($fields)+($showSerial?2:1) ?>">No complaints match the selected filters for this zone.</td></tr><?php endif; ?>
+          <tr class="zs-total"><th scope="row" colspan="<?= $showSerial?2:1 ?>"><?= $esc($g['label']) ?> Total</th><?php $number($g['total']); ?></tr>
           </tbody>
         </table></div>
       </section>
@@ -119,7 +119,7 @@ function icts_zone_source_styles(): void {
     </style>
     <?php
 }
-function icts_zone_source_print(string $title,array $data,array $meta): never {
+function icts_zone_source_print(string $title,array $data,array $meta,?array $customFields=null,?string $note=null,bool $showSerial=true): never {
     $esc='icts_zone_source_escape';
     $back=$_GET; unset($back['export']);
     $backUrl='?'.http_build_query($back,'','&',PHP_QUERY_RFC3986);
@@ -158,8 +158,8 @@ function icts_zone_source_print(string $title,array $data,array $meta): never {
       <img src="<?= $esc(url('assets/images/tamilnadulogo.png')) ?>" alt="Government of Tamil Nadu"></div>
       <h1><?= $esc($title) ?></h1>
       <div class="metadata"><?php foreach ($meta as $key=>$value): ?><span><b><?= $esc($key) ?>:</b> <?= $esc($value) ?></span><?php endforeach; ?><span><b>Generated on:</b> <?= $esc($generated) ?></span></div>
-      <?php icts_zone_source_tables($data); ?>
-      <p class="report-note">Current complaint status for registration dates. Reopened is a recorded event; Ever Escalated counts complaints with an escalation record. Zone totals and Grand Total include all matching groups. Rejected complaints are included in Received, but not in Pending or Resolved.</p>
+      <?php icts_zone_source_tables($data,$customFields,$showSerial); ?>
+      <p class="report-note"><?= $esc($note??"Current complaint status for registration dates. Reopened is a recorded event; Ever Escalated counts complaints with an escalation record. Zone totals and Grand Total include all matching groups. Rejected complaints are included in Received, but not in Pending or Resolved.") ?></p>
     </main></body></html>
     <?php exit;
 }

@@ -26,7 +26,7 @@ $fromDate = (string)($_GET['from_date'] ?? ($type==='periodical'?date('Y-m-d',st
 $toDate = (string)($_GET['to_date'] ?? date('Y-m-d'));
 if (!valid_date($fromDate)) $fromDate = date('Y-m-01');
 if (!valid_date($toDate)) $toDate = date('Y-m-d');
-if ($fromDate > $toDate) {
+if ($type !== 'ward' && $fromDate > $toDate) {
     http_response_code(400);
     exit('From date must be on or before to date.');
 }
@@ -42,7 +42,10 @@ $dateColumn = match ($type) {
     default => 'c.created_at',
 };
 // Periodical is a current backlog cohort, not monthly registrations.
-if ($type === 'periodical') {
+if ($type === 'ward') {
+    $where[] = "c.created_at < DATE_ADD(?, INTERVAL 1 DAY)";
+    $params[] = $toDate;
+} elseif ($type === 'periodical') {
     $where[] = "c.created_at < DATE_ADD(?, INTERVAL 1 DAY)";
     $params[] = $toDate;
     $where[] = "c.status NOT IN ('Resolved','Closed','Rejected')";
@@ -83,6 +86,8 @@ if (!can_manage_all_complaints($user)) {
     }
 }
 $whereSql = implode(' AND ', $where);
+require_once __DIR__.'/../includes/icts-structured-reports.php';
+$structured=in_array($type,icts_structured_types(),true);
 
 $dimensionDefinitions = [
     'department' => ['d.department_name', 'd.id, d.department_name', 'Department'],
@@ -119,7 +124,11 @@ $dimensionDefinitions = [
     ],
 ];
 
-if ($type === 'periodical') {
+if ($structured) {
+    $displayStatus=$type==='zone-source'?complaint_display_status_sql(db()):'';
+    $sql=icts_structured_query($type,$whereSql,$displayStatus);
+    $columns=icts_structured_columns($type);
+} elseif ($type === 'periodical') {
     require_once __DIR__.'/../includes/periodical-report.php';
     $sql = "SELECT c.zone_id, z.zone_no, c.department_id, d.department_name,
           SUM(CASE WHEN c.created_at < ? THEN 1 ELSE 0 END) AS opening,
@@ -193,7 +202,7 @@ if ($type === 'periodical') {
     ];
 }
 // zone-source-query:start
-if ($type === 'zone-source') {
+if (!$structured && $type === 'zone-source') {
     require_once __DIR__ . '/../includes/zone-source-report.php';
     $sql = preg_replace('/^SELECT\s+/i', 'SELECT z.id AS report_zone_id, z.zone_no AS report_zone_no, c.source AS report_source, ', $sql, 1, $zoneSourceSelectCount);
     if ($zoneSourceSelectCount !== 1) throw new RuntimeException('Zone-source query unavailable.');
@@ -204,12 +213,59 @@ $statement = db()->prepare($sql);
 $statement->execute($params);
 $rows = $statement->fetchAll(PDO::FETCH_ASSOC);
 // zone-source-data:start
-if ($type === 'zone-source') {
+if (!$structured && $type === 'zone-source') {
     $zoneSourceRawRows = $rows;
     $zoneSourceData = icts_zone_source_data($rows);
     $rows = $zoneSourceData['flat'];
 }
 // zone-source-data:end
+if ($structured) {
+    // Empty master rows must obey the same report filters and role scope.
+    $global=can_manage_all_complaints($user);
+    $role=(string)$user['role'];
+    $canFill=$global||in_array($role,['Department Head','Zone Officer','Ward Officer','Call Centre','Report User'],true);
+    $allowedDepartments=[];$allowedZones=[];$allowedWards=[];
+    if($canFill){
+        $deptScope=$departmentId;
+        if(!$global && $role==='Department Head'){
+            $own=(int)($user['department_id']??0);
+            if($own<1 || ($deptScope && $deptScope!==$own))$canFill=false;
+            else $deptScope=$own;
+        }
+        $zoneScope=$zoneId;
+        if(!$global && $role==='Zone Officer'){
+            $own=(int)($user['zone_id']??0);
+            if($own<1 || ($zoneScope && $zoneScope!==$own))$canFill=false;
+            else $zoneScope=$own;
+        }
+        $wardScope=(!$global && $role==='Ward Officer')?(int)($user['ward_id']??0):0;
+        if(!$global && $role==='Ward Officer' && !$wardScope)$canFill=false;
+        if($canFill){
+            $d=db()->prepare('SELECT id,department_name label FROM departments WHERE is_active=1 AND (?=0 OR id=?) ORDER BY department_name');
+            $d->execute([$deptScope,$deptScope]);$allowedDepartments=$d->fetchAll(PDO::FETCH_ASSOC);
+            $w=db()->prepare('SELECT w.id,w.ward_no label,w.zone_id FROM wards w JOIN zones z ON z.id=w.zone_id WHERE w.is_active=1 AND z.is_active=1 AND (?=0 OR w.zone_id=?) AND (?=0 OR w.id=?)');
+            $w->execute([$zoneScope,$zoneScope,$wardScope,$wardScope]);$allowedWards=$w->fetchAll(PDO::FETCH_ASSOC);
+            $q=db()->prepare('SELECT id,zone_no label FROM zones WHERE is_active=1 AND (?=0 OR id=?)');
+            $q->execute([$zoneScope,$zoneScope]);$allowedZones=$q->fetchAll(PDO::FETCH_ASSOC);
+            if($wardScope){$zoneKeys=array_column($allowedWards,'zone_id');$allowedZones=array_values(array_filter($allowedZones,static fn($z)=>in_array((int)$z['id'],array_map('intval',$zoneKeys),true)));}
+            if($wardScope && !$allowedWards){$allowedDepartments=[];$canFill=false;}
+        }
+    }
+    $emptyGroups=match($type){
+        'department'=>$canFill?[['id'=>0,'label'=>'']]:[],
+        'zone-category','zone-source'=>$canFill?$allowedZones:[],
+        'ward'=>$canFill?$allowedWards:[],
+        default=>[],
+    };
+    $emptyItems=match($type){
+        'department','zone-category','ward'=>$canFill?$allowedDepartments:[],
+        'zone-source'=>array_map(static fn($name)=>['id'=>$name,'label'=>$name],icts_structured_source_names()),
+        default=>[],
+    };
+    $structuredData=icts_structured_data($type,$rows,$emptyGroups,$emptyItems);
+    $structuredNote=icts_structured_note($type);
+    $rows=$structuredData['rows'];
+}
 if ($type==='periodical') {
     // Include empty active zones only when they are within the original role scope.
     $emptyZones=[];
@@ -254,6 +310,7 @@ if ($export === 'csv') {
         }
         fputcsv($out, $safeValues);
     }
+    if($structured){fputcsv($out,[]);fputcsv($out,['Report definition',$structuredNote]);}
     if($type==='periodical'){
         fputcsv($out,[]);
         fputcsv($out,['Report definition',$periodicalNote]);
@@ -271,7 +328,18 @@ $exportQuery['to_date'] = $toDate;
 $exportQuery['export'] = 'csv';
 
 // zone-source-layout:start
-if ($type === 'zone-source') {
+if ($structured && $type==='zone-source' && $export==='print') {
+    require_once __DIR__.'/../includes/report-print.php';
+    require_once __DIR__.'/../includes/zone-source-report.php';
+    $sourceFields=$columns;unset($sourceFields['label']);
+    icts_zone_source_print($reportOptions[$type],icts_structured_zone_source_print_data($structuredData),[
+        'Date range'=>date('d M Y',strtotime($fromDate)).' to '.date('d M Y',strtotime($toDate)),
+        'Department'=>report_print_filter_label($departments,$departmentId,'department_name','All permitted departments'),
+        'Zone'=>report_print_filter_label($zones,$zoneId,'zone_no','All permitted zones'),
+        'Generated by'=>$user['full_name']??$user['role'],'Scope'=>$user['role']
+    ],$sourceFields,$structuredNote,false);
+}
+if (!$structured && $type === 'zone-source') {
     $emptyZones = [];
     $allZoneScope = can_manage_all_complaints($user) || in_array($user['role'], ['Department Head','Call Centre','Report User'], true);
     foreach ($zones as $zone) {
@@ -296,7 +364,7 @@ if ($type === 'zone-source') {
 if (($_GET['export'] ?? '') === 'print') {
     require_once __DIR__ . '/../includes/report-print.php';
 
-    $numeric = $type==='periodical'?array_slice(array_keys($columns),1):array_values(array_intersect(
+    $numeric = $structured?array_slice(array_keys($columns),1):($type==='periodical'?array_slice(array_keys($columns),1):array_values(array_intersect(
         array_keys($columns),
         [
             'received', 'resolved', 'pending',
@@ -305,11 +373,11 @@ if (($_GET['export'] ?? '') === 'print') {
             'stage1', 'stage2', 'stage3',
             'stage4', 'stage5', 'stage6'
         ]
-    ));
+    )));
 
     $totals = [];
 
-    foreach ($numeric as $field) {
+    foreach ($structured?[]:$numeric as $field) {
         $totals[$field] = array_sum(
             array_column($rows, $field)
         );
@@ -320,7 +388,7 @@ if (($_GET['export'] ?? '') === 'print') {
         $columns,
         $rows,
         [
-            'Date range' => date('d M Y', strtotime($fromDate))
+            'Date range' => $type==='ward'?'Registered through '.date('d M Y',strtotime($toDate)):date('d M Y', strtotime($fromDate))
                 . ' to ' . date('d M Y', strtotime($toDate)),
             'Department' => report_print_filter_label(
                 $departments, $departmentId,
@@ -333,12 +401,13 @@ if (($_GET['export'] ?? '') === 'print') {
             'Generated by' => $user['full_name']
                 ?? $user['role'] ?? 'Employee'
         ],
-        $type==='periodical'?$periodicalNote:'Report based on the selected filters and returned records.',
+        $structured?$structuredNote:($type==='periodical'?$periodicalNote:'Report based on the selected filters and returned records.'),
         $totals,
         $numeric,
         $type === 'rating' ? 'portrait' : 'landscape',
-        $type!=='periodical',
-        $type==='periodical'?'Total':'Total (shown rows)'
+        $structured?$type==='department':$type!=='periodical',
+        $type==='periodical'?'Total':'Total (shown rows)',
+        $structured
     );
 }
 
@@ -370,8 +439,8 @@ include __DIR__ . '/../includes/employee-header.php';
       <h2 class="admin-panel-heading mb-3"><?php echo e($reportOptions[$type]); ?></h2>
       <form class="row g-2 align-items-end" action="<?php echo e(url('employee/icts-reports.php')); ?>" method="get">
         <input type="hidden" name="type" value="<?php echo e($type); ?>">
-        <div class="col-sm-6 col-xl-3"><label class="form-label small">From date</label><input class="form-control" name="from_date" type="date" value="<?php echo e($fromDate); ?>" required></div>
-        <div class="col-sm-6 col-xl-3"><label class="form-label small">To date</label><input class="form-control" name="to_date" type="date" value="<?php echo e($toDate); ?>" required></div>
+        <?php if($type!=='ward'):?><div class="col-sm-6 col-xl-3"><label class="form-label small">From date</label><input class="form-control" name="from_date" type="date" value="<?php echo e($fromDate); ?>" required></div><?php endif;?>
+        <div class="col-sm-6 col-xl-3"><label class="form-label small"><?= $type==='ward'?'Registration cutoff':'To date' ?></label><input class="form-control" name="to_date" type="date" value="<?php echo e($toDate); ?>" required></div>
         <div class="col-sm-6 col-xl-3"><label class="form-label small">Department</label>
           <select class="form-select" name="department_id">
             <option value="0">All departments</option>
@@ -399,10 +468,11 @@ include __DIR__ . '/../includes/employee-header.php';
       <div class="d-flex justify-content-between gap-3 flex-wrap mb-3">
         <div>
           <h2 class="admin-panel-heading"><?php echo e($reportOptions[$type]); ?></h2>
-          <div class="admin-panel-subtitle"><?php echo e($fromDate); ?> to <?php echo e($toDate); ?> · <?php echo count($rows); ?> groups</div>
+          <div class="admin-panel-subtitle"><?= e($type==='ward'?'Registered through '.$toDate:$fromDate.' to '.$toDate) ?> · <?= $structured?$structuredData['count']:count($rows) ?> rows</div>
         </div>
         <span class="admin-pill">Read-only report</span>
       </div>
+      <?php if($structured):?><?php icts_structured_table($columns,$rows,$type==='zone-source'); ?><?php else:?>
       <div class="table-responsive">
         <table class="table table-hover table-bordered align-middle mb-0">
           <thead><tr><?php foreach ($columns as $heading): ?><th><?php echo e($heading); ?></th><?php endforeach; ?></tr></thead>
@@ -416,9 +486,9 @@ include __DIR__ . '/../includes/employee-header.php';
             <?php if($type==='periodical' && $rows):?><tr class="table-info fw-bold"><?php foreach(array_keys($columns) as $field):?><td><?=e($field==='label'?'Total':$periodical['total'][$field])?></td><?php endforeach;?></tr><?php endif;?>
           </tbody>
         </table>
-      </div>
+      </div><?php endif;?>
       <p class="text-muted small mt-3 mb-0">
-        <?php if($type==='periodical'):?><?=e($periodicalNote)?><?php else:?>
+        <?php if($structured):?><?=e($structuredNote)?><?php elseif($type==='periodical'):?><?=e($periodicalNote)?><?php else:?>
         Reports reflect current complaint status for records created in the selected period (except escalation and rating reports, which use event dates).
         "Reopened" means a recorded reopen event; it is not necessarily an ICTS "Repeated Complaint".
         Officer statistics use current assignments, not all historical disposals. <?php if ($type==='zone-source'): ?>Grand Total includes all matching groups.<?php else: ?>Output is limited to 500 groups.<?php endif; ?>

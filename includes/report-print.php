@@ -23,7 +23,7 @@ function report_print_link(array $changes = []): string
 }
 
 function render_print_report(string $title, array $columns, iterable $rows, array $meta = [],
-    string $note = '', array $totals = [], array $numeric = [], string $orientation = 'landscape', bool $showSerial = true, string $totalLabel = 'Total (shown rows)'): never
+    string $note = '', array $totals = [], array $numeric = [], string $orientation = 'landscape', bool $showSerial = true, string $totalLabel = 'Total (shown rows)', bool $structuredRows=false): never
 {
     $orientation = $orientation === 'portrait' ? 'portrait' : 'landscape';
     $backQuery = $_GET;
@@ -88,7 +88,7 @@ h1{margin:4mm 0 3mm;text-align:center;font-size:15pt;line-height:1.25}
 .metadata{display:flex;flex-wrap:wrap;gap:2mm 5mm;text-align:left;font-size:8.5pt;font-weight:400;line-height:1.4;padding:2mm 3mm;background:#eaf3fa;border:1px solid #c8d8e4}
 .metadata span{overflow-wrap:anywhere}
 .metadata b{color:#183b58}
-.report-table .totals td{font-weight:700;background:#dbeaf5;border-top:2px solid #145785}
+.report-table .group-row th{background:#e8f1f8;color:#153c5f;break-after:avoid}.report-table .totals td{font-weight:700;background:#dbeaf5;border-top:2px solid #145785}
 .report-note{font-size:8pt;color:#40566b;margin-top:4mm}
 .report-table thead{display:table-header-group}
 .report-table tr{break-inside:avoid;page-break-inside:avoid}
@@ -139,10 +139,13 @@ h1{margin:4mm 0 3mm;text-align:center;font-size:15pt;line-height:1.25}
 <?php foreach ($columns as $field => $label): ?><th scope="col" class="<?= in_array($field,$numeric,true)?'num':'' ?>"><?= $escape($label) ?></th><?php endforeach; ?></tr>
 </thead>
 <tbody>
-<?php $serial=0; foreach ($rows as $row): $serial++; ?>
-<tr><?php if($showSerial):?><td class="serial"><?= $serial ?></td><?php endif;?>
+<?php $serial=0; foreach ($rows as $row):
+$kind=$structuredRows?($row['_kind']??'data'):'data';
+if($kind==='group'):?><tr class="group-row"><th colspan="<?= $n ?>"><?= $escape($row['label']) ?></th></tr><?php continue;endif;
+if($kind==='data')$serial++; ?>
+<tr<?= $kind==='data'?'':' class="totals"' ?>><?php if($showSerial):?><td class="serial"><?= $kind==='data'?$serial:'' ?></td><?php endif;?>
 <?php foreach ($fields as $field): ?><td class="<?= in_array($field,$numeric,true)?'num':'' ?>"><?= $escape($row[$field] ?? '—') ?></td><?php endforeach; ?></tr>
-<?php endforeach; if (!$serial): ?><tr><td colspan="<?= $n ?>">No records match the selected filters.</td></tr><?php endif; ?>
+<?php endforeach; if (!$serial && !$structuredRows): ?><tr><td colspan="<?= $n ?>">No records match the selected filters.</td></tr><?php endif; ?>
 <?php if ($serial && $totals): ?><tr class="totals"><?php if($showSerial):?><td></td><?php endif;?>
 <?php foreach ($fields as $i=>$field): ?><td class="<?= in_array($field,$numeric,true)?'num':'' ?>"><?= $escape($i===0 ? $totalLabel : ($totals[$field] ?? '—')) ?></td><?php endforeach; ?></tr><?php endif; ?>
 </tbody>
