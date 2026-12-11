@@ -19,14 +19,14 @@ if($download!==''){
   header('Content-Type: text/csv; charset=utf-8');header('Content-Disposition: attachment; filename="'.$download.'-template.csv"');header('Cache-Control: no-store');
   $out=fopen('php://output','wb');fwrite($out,"\xEF\xBB\xBF");foreach(igc_template($tab) as $row)fputcsv($out,$row,',','"','');fclose($out);exit;
  }
- if($download==='xlsx'&&!class_exists('ZipArchive')){http_response_code(503);exit('Enable PHP zip or download the CSV template.');}
- if($download==='xlsx'){
-  $path=rcd_template_xlsx();header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');header('Content-Disposition: attachment; filename="Officer_Configuration_Template.xlsx"');header('Cache-Control: no-store');readfile($path);unlink($path);exit;
+ if(in_array($download,['xlsx','draft-xlsx'],true)&&!class_exists('ZipArchive')){http_response_code(503);exit('Enable PHP zip or download the CSV template.');}
+ if(in_array($download,['xlsx','draft-xlsx'],true)){
+  $isDraft=$download==='draft-xlsx';$path=$isDraft?rcd_template_xlsx():igc_reference_xlsx();header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');header('Content-Disposition: attachment; filename="'.($isDraft?'Routing_Rule_Draft_Template.xlsx':'Officer_Responsibility_Template.xlsx').'"');header('Cache-Control: no-store');readfile($path);unlink($path);exit;
  }
- if($download==='csv'||$download==='masters'){
-  header('Content-Type: text/csv; charset=utf-8');header('Content-Disposition: attachment; filename="'.($download==='csv'?'Officer_Configuration_Template.csv':'Configuration_Master_Reference.csv').'"');header('Cache-Control: no-store');
+ if(in_array($download,['csv','draft-csv','masters'],true)){
+  header('Content-Type: text/csv; charset=utf-8');header('Content-Disposition: attachment; filename="'.(match($download){'csv'=>'Officer_Responsibility_Template.csv','draft-csv'=>'Routing_Rule_Draft_Template.csv',default=>'Configuration_Master_Reference.csv'}).'"');header('Cache-Control: no-store');
   $out=fopen('php://output','wb');fwrite($out,"\xEF\xBB\xBF");
-  if($download==='csv')fputcsv($out,rcd_fields(),',','"','');
+  if($download==='csv'||$download==='draft-csv')fputcsv($out,$download==='csv'?igc_reference_headers():rcd_fields(),',','"','');
   else{
    fputcsv($out,['type','id','name','parent_id','designation'],',','"','');
    $queries=['department'=>'SELECT id,department_name name,NULL parent_id,NULL designation FROM departments WHERE is_active=1','category'=>'SELECT id,category_name name,department_id parent_id,NULL designation FROM complaint_categories WHERE is_active=1','zone'=>'SELECT id,zone_no name,NULL parent_id,NULL designation FROM zones WHERE is_active=1','ward'=>'SELECT id,ward_no name,zone_id parent_id,NULL designation FROM wards WHERE is_active=1','officer'=>'SELECT id,officer_name name,NULL parent_id,designation FROM officers WHERE is_active=1'];
@@ -59,6 +59,7 @@ if(($_SERVER['REQUEST_METHOD']??'GET')==='POST'){
    $matrix=match($source){'csv'=>rcd_csv_matrix($f['tmp_name']),'xlsx'=>rcd_xlsx_matrix($f['tmp_name']),default=>throw new RuntimeException('Only CSV and single-sheet XLSX are supported in this phase.')};
    $hash=hash_file('sha256',$f['tmp_name']);
   }else throw new RuntimeException('Unknown draft action.');
+  if(!isset($matrix[0])||array_map(static fn($v)=>trim((string)$v),$matrix[0])!==rcd_fields())throw new RuntimeException('This is the advanced ID-based draft form. For the ICCC Grievance or officer responsibility templates, use Analyse & Compare Configuration above. No draft was saved.');
   $rows=rcd_normalize($matrix);$id=rcd_save($pdo,$rows,$source,$reference,$date,$hash,(int)$user['id']);
   flash('success','Draft #'.$id.' saved. No routing or complaints changed.');
   redirect('employee/routing-configuration.php?draft='.$id);
@@ -87,11 +88,11 @@ administration_workspace($user,'settings','routing-configuration.php','Officer &
 <?php if($error!==''):?><div class="alert alert-danger"><?=e($error)?></div><?php endif;?>
 <?php if($canEdit):?>
 <?php include __DIR__.'/../includes/iccc-configuration-comparison-view.php'; ?>
-<div class="card content-card p-3 mb-3"><h2 class="h5">Templates & master IDs</h2><div class="d-flex flex-wrap gap-2">
-<?php if(class_exists('ZipArchive')&&class_exists('DOMDocument')):?><a class="btn btn-outline-success" href="?download=xlsx">Download Excel template</a><?php endif;?>
-<a class="btn btn-outline-success" href="?download=csv">Download CSV template</a><a class="btn btn-outline-secondary" href="?download=masters">Download master reference CSV</a>
+<details class="card content-card p-3 mb-3"><summary class="h5 mb-2">Advanced routing drafts & master IDs</summary><div class="d-flex flex-wrap gap-2">
+<?php if(class_exists('ZipArchive')&&class_exists('DOMDocument')):?><a class="btn btn-outline-success" href="?download=draft-xlsx">Download ID-based draft Excel</a><?php endif;?>
+<a class="btn btn-outline-success" href="?download=draft-csv">Download ID-based draft CSV</a><a class="btn btn-outline-secondary" href="?download=masters">Download master reference CSV</a>
 <button type="button" class="btn btn-outline-secondary" onclick="window.print()">Print instructions / Save PDF</button></div>
-<p class="small text-muted mt-2 mb-0">One row per department/category/zone/ward/stage. Enter the proposed officer ID. Use only the active master IDs. Official PDF extraction and fillable PDF imports are not available in this draft release.</p></div>
+<p class="small text-muted mt-2 mb-0">Advanced draft files require exact database IDs per category/ward/stage. For normal officer responsibility comparisons use the templates and upload section above. PDF import is not yet available.</p></details>
 <?php if($ready):?><div class="row g-3 mb-3">
 <div class="col-lg-6"><form class="card content-card p-3 h-100" method="post"><?=csrf_field()?><input type="hidden" name="source_type" value="manual"><h2 class="h5">Manual routing change</h2>
 <?php foreach(['department_id'=>'Department','category_id'=>'Category','zone_id'=>'Zone','ward_id'=>'Ward','stage_no'=>'Escalation stage','new_officer_id'=>'Proposed officer'] as $field=>$label):?>
@@ -100,7 +101,7 @@ administration_workspace($user,'settings','routing-configuration.php','Officer &
 <label class="form-label mt-2">Proposed effective date</label><input class="form-control" type="date" name="effective_date" min="<?=e(date('Y-m-d'))?>" required>
 <label class="form-label mt-2">Official order reference</label><input class="form-control" name="order_reference" minlength="8" maxlength="255" required>
 <button class="btn btn-primary mt-3">Validate & save draft</button></form></div>
-<div class="col-lg-6"><form class="card content-card p-3 h-100" method="post" enctype="multipart/form-data"><?=csrf_field()?><input type="hidden" name="source_type" value="upload"><h2 class="h5">Standard routing-rule template (draft)</h2><p>Upload the single-sheet template with up to 1,000 changes. Formulas, duplicate slots and invalid IDs are rejected.</p><label class="form-label">Configuration file</label><input type="file" class="form-control" name="changes" accept=".xlsx,.csv" required>
+<div class="col-lg-6"><form class="card content-card p-3 h-100" method="post" enctype="multipart/form-data"><?=csrf_field()?><input type="hidden" name="source_type" value="upload"><h2 class="h5">Advanced ID-based routing draft</h2><p>Only use the ID-based draft templates above. For existing ICCC Grievance or the new name-based templates, use the comparison section. Up to 1,000 proposed rules.</p><label class="form-label">Configuration file</label><input type="file" class="form-control" name="changes" accept=".xlsx,.csv" required>
 <label class="form-label mt-2">Proposed effective date</label><input class="form-control" type="date" name="effective_date" min="<?=e(date('Y-m-d'))?>" required>
 <label class="form-label mt-2">Official order reference</label><input class="form-control" name="order_reference" minlength="8" maxlength="255" required>
 <button class="btn btn-primary mt-3">Validate & save draft</button><p class="small text-muted mt-3">No officer, ward or zone master is overwritten. The uploaded source is not retained; its SHA-256 and normalized rows are recorded.</p></form></div></div><?php endif;endif;?>

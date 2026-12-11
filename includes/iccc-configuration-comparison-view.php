@@ -1,20 +1,34 @@
 <?php
 /** Included by routing-configuration.php only after role/CSRF checks. */
-if(!isset($canEdit,$comparison,$comparisonSummary))return;
+if(!isset($canEdit,$comparisonSummary)||!$canEdit)return;
+// A null comparison is the initial GET state, not a reason to hide the form.
+$comparison=$comparison??null;
 ?>
 <section class="card content-card p-3 mb-3" id="igc-compare">
  <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
   <h2 class="h5 mb-0">ICCC Grievance — Compare officer responsibilities</h2><span class="badge bg-success">Read-only</span>
  </div>
  <p class="text-muted">Upload the existing spreadsheet without converting it to database IDs. No effective date or official order is needed just to compare. Prefer the three CSV exports to avoid uploading unrelated complaint or contact tabs.</p>
+ <div class="border rounded p-3 mb-3">
+ <h3 class="h6">Officer responsibility reference templates</h3>
+ <div class="d-flex flex-wrap gap-2 mb-2">
+ <?php if(class_exists('ZipArchive')&&class_exists('DOMDocument')):?><a class="btn btn-outline-success" href="?download=xlsx">Download Excel template</a><?php endif;?>
+ <a class="btn btn-outline-success" href="?download=csv">Download CSV template</a>
+ </div>
+ <div class="table-responsive"><table class="table table-sm table-bordered mb-2"><thead><tr><?php foreach(igc_reference_headers() as $label):?><th><?=e($label)?></th><?php endforeach;?></tr></thead><tbody><tr><td>1</td><td>Example officer</td><td>AE/JE</td><td>Enter official number</td><td>1, 9, 10</td><td>Engineering - Works</td></tr></tbody></table></div>
+ <p class="small text-muted mb-0">Example only. Both downloads have the same blank headers. Enter a zone, employee name, designation, contact, wards and department per row. Use comma-separated ward numbers or ZONE 1 FULL, changing the zone number as needed. No database IDs required.</p>
+ </div>
  <form method="post" enctype="multipart/form-data" action="routing-configuration.php#igc-compare">
  <?=csrf_field()?><input type="hidden" name="source_type" value="compare_iccc">
+ <div class="mb-3"><label class="form-label" for="igc_reference">Common officer responsibility CSV (new template)</label><input type="file" class="form-control" name="igc_reference" id="igc_reference" accept=".csv"></div>
+ <h3 class="h6">OR existing ICCC Grievance CSV exports</h3>
  <div class="row g-3">
   <?php foreach(['igc_si'=>['SI','si'],'igc_ae'=>['AE/JE','ae'],'igc_bc'=>['BILL COLLECTORS','bc']] as $key=>$opt):?>
    <div class="col-md-4"><label class="form-label" for="<?=$key?>"><?=e($opt[0])?> CSV</label><input class="form-control" id="<?=$key?>" name="<?=$key?>" type="file" accept=".csv"><a class="small" href="?download=iccc-<?=$opt[1]?>">Download blank CSV format</a></div>
   <?php endforeach;?>
  </div>
- <?php if(class_exists('ZipArchive')&&class_exists('DOMDocument')):?><div class="mt-3"><label for="igc_workbook" class="form-label">OR Excel workbook (.xlsx)</label><input class="form-control" type="file" id="igc_workbook" name="igc_workbook" accept=".xlsx"><p class="small text-muted mt-1">Reads only SI, AE/JE and BILL COLLECTORS responsibility columns A:F. Other tabs are not compared. Max 8 MB, subject to PHP upload limits. If a full workbook is too large, export the individual tabs as CSV.</p></div><?php endif;?>
+ <?php if(class_exists('ZipArchive')&&class_exists('DOMDocument')):?><div class="mt-3"><label for="igc_workbook" class="form-label">OR Excel workbook (.xlsx)</label><input class="form-control" type="file" id="igc_workbook" name="igc_workbook" accept=".xlsx"><p class="small text-muted mt-1">Reads the new Officer Responsibilities sheet or the existing SI, AE/JE and BILL COLLECTORS columns A:F. Other tabs are not compared. Max 8 MB, subject to PHP upload limits. If a full workbook is too large, export the individual tabs as CSV.</p></div><?php endif;?>
+ <p class="small text-muted">Choose only one mode: common CSV, original CSV tabs, or Excel workbook.</p>
  <button class="btn btn-primary mt-2" type="submit"><i class="bi bi-search"></i> Analyse &amp; Compare Configuration</button>
  </form>
  <p class="small text-muted mt-2 mb-0">Uploaded files are temporary. No officer or complaint records, draft rows or mappings are saved by this comparison.</p>

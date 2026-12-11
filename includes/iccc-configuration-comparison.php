@@ -2,12 +2,18 @@
 declare(strict_types=1);
 /** ICCC Grievance comparison only. No persistence, routing changes or complaint updates. */
 require_once __DIR__.'/routing-configuration-drafts.php';
-function igc_tabs():array{return ['SI','AE/JE','BILL COLLECTORS'];}
+function igc_tabs():array{return ['SI','AE/JE','BILL COLLECTORS','OFFICER RESPONSIBILITIES'];}
+function igc_reference_headers():array{return ['Zone','Employee Name','Designation','Mobile No','Ward Nos','Department'];}
+function igc_reference_header_matches(array $row):bool{
+ return array_map(static fn($v)=>strtolower(trim((string)$v)),array_values($row))===array_map('strtolower',igc_reference_headers());
+}
+function igc_reference_xlsx():string{return rcd_template_xlsx(igc_reference_headers(),'Officer Responsibilities');}
 function igc_tab_key(string $s):string{
  $s=strtoupper(trim($s));return in_array($s,['AE_JE','AE-JE','AE JE','AEJE'],true)?'AE/JE':$s;
 }
 function igc_template(string $tab):array{
  return match($tab){
+ 'OFFICER RESPONSIBILITIES'=>[igc_reference_headers()],
  'SI'=>[['SANITARY INSPECTOR WARD DETAILS'],['S.No','Zone','SI Details','Ward','Contact Number']],
  'AE/JE'=>[['Zone','Employee Name','Designation','Mobile No','Ward','Department']],
  'BILL COLLECTORS'=>[['BILL COLLECTOR NUMBER'],['S.NO','ZONE','NAME','WARD','PHONE NUMBER']],
@@ -103,13 +109,29 @@ function igc_workbook(string $path):array{
    }
    $result[$tab]=$matrix;
   }
-  if(!$result)throw new RuntimeException('Workbook has no SI, AE/JE or BILL COLLECTORS tabs.');
+  if(!$result)throw new RuntimeException('Workbook has no Officer Responsibilities, SI, AE/JE or BILL COLLECTORS tabs.');
+  if(isset($result['OFFICER RESPONSIBILITIES'])&&count($result)>1)throw new RuntimeException('Use the common Officer Responsibilities sheet or the original tabs, not both.');
   return $result;
  }finally{$z->close();}
 }
 /** Match the observed grouped layout. Never infer missing departments as authoritative. */
 function igc_parse(array $matrix,string $tab):array{
  if(!in_array($tab,igc_tabs(),true))throw new RuntimeException('Unsupported responsibility tab.');
+ if($tab==='OFFICER RESPONSIBILITIES'){
+  if(!$matrix||!igc_reference_header_matches(array_slice($matrix[0],0,6)))throw new RuntimeException('Use the downloaded officer responsibility template: Zone, Employee Name, Designation, Mobile No, Ward Nos, Department.');
+  $out=[];
+  foreach(array_slice($matrix,1) as $i=>$raw){
+   $r=array_pad(array_map(static fn($v)=>trim((string)$v),array_slice($raw,0,6)),6,'');
+   if(!array_filter($r,static fn($v)=>$v!==''))continue;
+   [$zoneText,$name,$role,$phone,$scope,$dept]=$r;$zone=igc_zone($zoneText);$notes=[];
+   if(!$zone)$notes[]='Zone missing or unrecognized; enter a zone on every row';
+   if($name==='')$notes[]='Employee name missing';
+   if($phone==='')$notes[]='Mobile number missing';
+   $out[]=['tab'=>$tab,'row'=>$i+2,'name'=>$name,'role'=>$role,'phones'=>igc_phones($phone),'zone'=>$zone,'scope'=>$scope,'department'=>$dept,'notes'=>$notes];
+  }
+  if(!$out)throw new RuntimeException('The officer responsibility template is blank. Add officer details before comparing.');
+  return $out;
+ }
  $out=[];$zone=0;$section=$tab;$groupDept='';$recognized=false;
  foreach($matrix as $i=>$raw){
   $r=array_pad(array_map(static fn($v)=>trim((string)$v),array_slice($raw,0,6)),6,'');
@@ -244,9 +266,10 @@ function igc_uploaded_file(string $key,string $ext,int $cap):?string{
 }
 function igc_from_uploads():array{
  $xlsx=igc_uploaded_file('igc_workbook','xlsx',8000000);
- $inputs=['SI'=>'igc_si','AE/JE'=>'igc_ae','BILL COLLECTORS'=>'igc_bc'];$csv=[];
+ $inputs=['OFFICER RESPONSIBILITIES'=>'igc_reference','SI'=>'igc_si','AE/JE'=>'igc_ae','BILL COLLECTORS'=>'igc_bc'];$csv=[];
  foreach($inputs as $tab=>$key){$file=igc_uploaded_file($key,'csv',1000000);if($file!==null)$csv[$tab]=$file;}
- if($xlsx&&$csv)throw new RuntimeException('Choose a workbook OR individual CSV exports, not both.');
+ if($xlsx&&$csv)throw new RuntimeException('Choose a workbook OR CSV files, not both.');
+ if(isset($csv['OFFICER RESPONSIBILITIES'])&&count($csv)>1)throw new RuntimeException('Choose the common reference CSV OR the original responsibility tabs, not both.');
  $matrices=$xlsx?igc_workbook($xlsx):array_map('igc_csv',$csv);
  if(!$matrices)throw new RuntimeException('Select a workbook or at least one responsibility CSV.');
  $rows=[];foreach($matrices as $tab=>$matrix)$rows=array_merge($rows,igc_parse($matrix,$tab));

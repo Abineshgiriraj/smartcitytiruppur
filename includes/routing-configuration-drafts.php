@@ -104,17 +104,19 @@ function rcd_xlsx_matrix(string $path):array {
   return $matrix;
  }finally{$z->close();}
 }
-function rcd_template_xlsx():string {
+function rcd_template_xlsx(?array $headers=null,string $sheetName='Routing Changes'):string {
+ $headers=$headers??rcd_fields();
+ if(count($headers)!==6)throw new InvalidArgumentException('Expected six template columns.');
  if(!class_exists('ZipArchive'))throw new RuntimeException('PHP zip extension is unavailable. Use CSV.');
  $path=tempnam(sys_get_temp_dir(),'rcd');if($path===false)throw new RuntimeException('Cannot create workbook.');
  $z=new ZipArchive();if($z->open($path,ZipArchive::OVERWRITE)!==true){unlink($path);throw new RuntimeException('Cannot create workbook.');}
  $ns='http://schemas.openxmlformats.org/spreadsheetml/2006/main';
  $rel='http://schemas.openxmlformats.org/officeDocument/2006/relationships';
- $cells='';foreach(rcd_fields() as $i=>$field)$cells.='<c r="'.chr(65+$i).'1" t="inlineStr"><is><t>'.$field.'</t></is></c>';
+ $cells='';foreach($headers as $i=>$field)$cells.='<c r="'.chr(65+$i).'1" t="inlineStr"><is><t>'.htmlspecialchars((string)$field,ENT_XML1|ENT_QUOTES,'UTF-8').'</t></is></c>';
  $parts=[
  '[Content_Types].xml'=>'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>',
  '_rels/.rels'=>'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="'.$rel.'/officeDocument" Target="xl/workbook.xml"/></Relationships>',
- 'xl/workbook.xml'=>'<workbook xmlns="'.$ns.'" xmlns:r="'.$rel.'"><sheets><sheet name="Routing Changes" sheetId="1" r:id="rId1"/></sheets></workbook>',
+ 'xl/workbook.xml'=>'<workbook xmlns="'.$ns.'" xmlns:r="'.$rel.'"><sheets><sheet name="'.htmlspecialchars($sheetName,ENT_XML1|ENT_QUOTES,'UTF-8').'" sheetId="1" r:id="rId1"/></sheets></workbook>',
  'xl/_rels/workbook.xml.rels'=>'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="'.$rel.'/worksheet" Target="worksheets/sheet1.xml"/></Relationships>',
  'xl/worksheets/sheet1.xml'=>'<worksheet xmlns="'.$ns.'"><cols><col min="1" max="6" width="22" customWidth="1"/></cols><sheetData><row r="1">'.$cells.'</row></sheetData></worksheet>'
  ];

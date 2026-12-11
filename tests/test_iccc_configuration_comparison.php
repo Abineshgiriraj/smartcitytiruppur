@@ -20,7 +20,19 @@ $bad=$ae[0];$bad['zone']=4;$bad['phones']=['9999912345','8888812345'];$r=igc_com
 $s=igc_summary($rows);igc_test($s['rows']===4&&$s['active_ids']===1&&$s['ward_diff']===1,'Summary');
 try{igc_parse([['wrong'],['1','2','3']],'SI');throw new LogicException('Bad format accepted');}catch(RuntimeException $e){}
 try{igc_parse([['S.NO','ZONE','NAME','WARD','PHONE NUMBER'],['1','1','A Person','1','9999912345']],'SI');throw new LogicException('Wrong tab accepted');}catch(RuntimeException $e){}
+$common=[igc_reference_headers(),['1','A Person','AE/JE','9999912345','1,9','Engineering - Works']];
+$rr=igc_parse($common,'OFFICER RESPONSIBILITIES');
+igc_test(count($rr)===1&&$rr[0]['zone']===1&&$rr[0]['name']==='A Person','New common template parser');
+$f=tempnam(sys_get_temp_dir(),'igc');
+try{$fp=fopen($f,'wb');foreach($common as $line)fputcsv($fp,$line,',','"','');fclose($fp);igc_test(igc_parse(igc_csv($f),'OFFICER RESPONSIBILITIES')===$rr,'Common CSV roundtrip');}finally{unlink($f);}
+function e($s):string{return htmlspecialchars((string)$s,ENT_QUOTES,'UTF-8');}
+function csrf_field():string{return '<input type="hidden" name="csrf" value="fixture">';}
+$canEdit=true;$comparison=null;$comparisonSummary=[];ob_start();include __DIR__.'/../includes/iccc-configuration-comparison-view.php';$html=ob_get_clean();
+igc_test(str_contains($html,'Analyse &amp; Compare Configuration')&&str_contains($html,'name="igc_reference"')&&str_contains($html,'name="igc_si"'),'Initial page shows all upload fields before comparison');
+$canEdit=false;ob_start();include __DIR__.'/../includes/iccc-configuration-comparison-view.php';igc_test(ob_get_clean()==='','Unauthorized view hidden');
 if(class_exists('ZipArchive')&&class_exists('DOMDocument')){
+ $reference=igc_reference_xlsx();try{$wb=igc_workbook($reference);igc_test($wb['OFFICER RESPONSIBILITIES']===[igc_reference_headers()],'Default Excel headers identical to CSV');}finally{unlink($reference);}
+
  $path=rcd_template_xlsx();
  try{
   $zip=new ZipArchive();igc_test($zip->open($path)===true,'Open synthetic workbook');
