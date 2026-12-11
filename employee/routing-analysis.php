@@ -188,7 +188,7 @@ $listSql = "
     LEFT JOIN complaint_reassignment_plans crp ON crp.complaint_id = c.id
     LEFT JOIN officers prop_o ON prop_o.id = crp.proposed_officer_id
     WHERE $whereSql
-    ORDER BY CASE WHEN curr_o.id IS NULL OR curr_o.is_active=0 THEN 0 WHEN c.due_at<NOW() THEN 1 ELSE 2 END,c.created_at ASC,c.id ASC
+    ORDER BY c.created_at DESC, c.id DESC
     LIMIT $perPage OFFSET $offset
 ";
 $listStmt = $pdo->prepare($listSql);
@@ -235,7 +235,7 @@ include __DIR__ . '/../includes/employee-header.php';
       <div class="aw-help">To review actual assignments, open a complaint from Review complaints. Use the authorized Officer Transfer workflow to change an existing assignment. Legacy bulk execution remains disabled.</div>
     <?php else: ?>
     <h2 class="h5 fw-bold">Complaint assignment review</h2>
-    <p class="text-muted">Start with complaints that have missing or inactive officers, or are overdue. An active officer is not automatically a suitable officer.</p>
+    <p class="text-muted">Complaints are shown from newest to oldest by registration date. Use the summary cards to find missing or inactive assignments and overdue complaints. An active officer is not automatically a suitable officer.</p>
     <div class="row g-3 mb-3">
       <?php foreach ([
         ['Open complaints',$openComplaints,'all','All unresolved complaints'],
