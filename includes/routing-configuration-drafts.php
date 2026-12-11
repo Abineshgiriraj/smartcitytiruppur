@@ -39,7 +39,7 @@ function rcd_csv_matrix(string $path):array {
  return $rows;
 }
 function rcd_xml(string $xml):DOMDocument {
- if(stripos($xml,'<!DOCTYPE')!==false || stripos($xml,'<!ENTITY')!==false)throw new RuntimeException('Unsafe workbook XML.');
+ if(str_contains($xml,"\0") || !preg_match('//u',$xml) || stripos($xml,'<!DOCTYPE')!==false || stripos($xml,'<!ENTITY')!==false)throw new RuntimeException('Unsafe workbook XML.');
  $doc=new DOMDocument();$doc->resolveExternals=false;$doc->substituteEntities=false;
  if(!@$doc->loadXML($xml,LIBXML_NONET|LIBXML_NOERROR|LIBXML_NOWARNING))throw new RuntimeException('Invalid workbook XML.');
  return $doc;
@@ -60,6 +60,15 @@ function rcd_xlsx_matrix(string $path):array {
   if($sheets!==1)throw new RuntimeException('Use the single-sheet template.');
   $read=static function(string $name)use($z):string{$s=$z->getFromName($name);if($s===false)throw new RuntimeException('Missing workbook part: '.$name);return $s;};
   $book=rcd_xml($read('xl/workbook.xml'));$xp=new DOMXPath($book);
+  $rels=rcd_xml($read('xl/_rels/workbook.xml.rels'));$rx=new DOMXPath($rels);
+  $sheetRel=$xp->query('//*[local-name()="sheet"]')->item(0);
+  if(!$sheetRel)throw new RuntimeException('Missing worksheet.');
+  $rid=$sheetRel->getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships','id');
+  $matched=0;foreach($rx->query('//*[local-name()="Relationship"]') as $rel){
+   if(strcasecmp($rel->getAttribute('TargetMode'),'External')===0)throw new RuntimeException('External workbook relationships are unsupported.');
+   if($rid!=='' && $rel->getAttribute('Id')===$rid && str_ends_with($rel->getAttribute('Type'),'/worksheet') && in_array($rel->getAttribute('Target'),['worksheets/sheet1.xml','/xl/worksheets/sheet1.xml'],true))$matched++;
+  }
+  if($matched!==1)throw new RuntimeException('Workbook does not use the supported worksheet.');
   if($xp->query('//*[local-name()="sheet"]')->length!==1)throw new RuntimeException('Only one worksheet is supported.');
   $shared=[];
   if($z->locateName('xl/sharedStrings.xml')!==false){

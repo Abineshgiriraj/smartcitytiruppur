@@ -12,6 +12,7 @@ $ready=(int)$pdo->query("SELECT COUNT(*) FROM information_schema.TABLES WHERE TA
 $download=(string)($_GET['download']??'');
 if($download!==''){
  if(!$canEdit)role_feature_deny();
+ if($download==='xlsx'&&!class_exists('ZipArchive')){http_response_code(503);exit('Enable PHP zip or download the CSV template.');}
  if($download==='xlsx'){
   $path=rcd_template_xlsx();header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');header('Content-Disposition: attachment; filename="Officer_Configuration_Template.xlsx"');header('Cache-Control: no-store');readfile($path);unlink($path);exit;
  }
@@ -75,7 +76,7 @@ administration_workspace($user,'settings','routing-configuration.php','Officer &
 <?php if($error!==''):?><div class="alert alert-danger"><?=e($error)?></div><?php endif;?>
 <?php if($canEdit):?>
 <div class="card content-card p-3 mb-3"><h2 class="h5">Templates & master IDs</h2><div class="d-flex flex-wrap gap-2">
-<?php if(class_exists('ZipArchive')):?><a class="btn btn-outline-success" href="?download=xlsx">Download Excel template</a><?php endif;?>
+<?php if(class_exists('ZipArchive')&&class_exists('DOMDocument')):?><a class="btn btn-outline-success" href="?download=xlsx">Download Excel template</a><?php endif;?>
 <a class="btn btn-outline-success" href="?download=csv">Download CSV template</a><a class="btn btn-outline-secondary" href="?download=masters">Download master reference CSV</a>
 <button type="button" class="btn btn-outline-secondary" onclick="window.print()">Print instructions / Save PDF</button></div>
 <p class="small text-muted mt-2 mb-0">One row per department/category/zone/ward/stage. Enter the proposed officer ID. Use only the active master IDs. Official PDF extraction and fillable PDF imports are not available in this draft release.</p></div>

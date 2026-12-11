@@ -9,6 +9,7 @@ rcd_reject([$h,$r,$r]);rcd_reject([$h,['1','2','3','4','7','6']]);rcd_reject([$h
 $f=tempnam(sys_get_temp_dir(),'rcdtest');file_put_contents($f,"\xEF\xBB\xBF".implode(',',$h)."\n".implode(',',$r)."\n");
 try{rcd_check(rcd_normalize(rcd_csv_matrix($f))===$rows,'CSV UTF-8 BOM');}finally{unlink($f);}
 if(class_exists('ZipArchive')&&class_exists('DOMDocument')){
+ $blocked=false;try{rcd_xml('<!DOCTYPE x [<!ENTITY a "bad">]><x>&a;</x>');}catch(RuntimeException $e){$blocked=true;}rcd_check($blocked,'DTD rejection');
  $p=rcd_template_xlsx();try{rcd_check(rcd_xlsx_matrix($p)===[$h],'Excel template roundtrip');}finally{unlink($p);}
  echo "PASS: XLSX template roundtrip.\n";
 }else echo "SKIP: XLSX extensions unavailable.\n";
