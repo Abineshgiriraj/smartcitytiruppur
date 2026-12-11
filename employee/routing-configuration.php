@@ -88,24 +88,52 @@ administration_workspace($user,'settings','routing-configuration.php','Officer &
 <?php if(!$ready):?><div class="alert alert-danger">Draft tables are not installed. Apply database/migrations/2026_12_routing_configuration_drafts.sql to the local database only.</div><?php endif;?>
 <?php if($error!==''):?><div class="alert alert-danger"><?=e($error)?></div><?php endif;?>
 <?php if($canEdit):?>
+<?php $configTab=isset($_GET['draft'])||in_array($_POST['source_type']??'',['manual','upload'],true); ?>
+<div class="card content-card p-3 mb-3">
+ <div class="d-flex flex-wrap gap-2" role="group" aria-label="Configuration workflow">
+  <button type="button" class="btn <?= $configTab?'btn-outline-primary':'btn-primary' ?>" id="rcd-tab-compare" aria-pressed="<?= $configTab?'false':'true' ?>" aria-controls="rcd-compare-pane">1. Upload &amp; compare</button>
+  <button type="button" class="btn <?= $configTab?'btn-primary':'btn-outline-primary' ?>" id="rcd-tab-config" aria-pressed="<?= $configTab?'true':'false' ?>" aria-controls="rcd-config-pane">2. Configuration drafts</button>
+ </div>
+ <p class="small text-muted mt-2 mb-0">Compare the uploaded responsibility list first. Configuration drafts are separate proposals; neither action activates new routing.</p>
+</div>
+<section id="rcd-compare-pane"<?= $configTab?' class="d-none"':'' ?>>
 <?php include __DIR__.'/../includes/iccc-configuration-comparison-view.php'; ?>
-<details class="card content-card p-3 mb-3"><summary class="h5 mb-2">Advanced routing drafts & master IDs</summary><div class="d-flex flex-wrap gap-2">
-<?php if(class_exists('ZipArchive')&&class_exists('DOMDocument')):?><a class="btn btn-outline-success" href="?download=draft-xlsx">Download ID-based draft Excel</a><?php endif;?>
-<a class="btn btn-outline-success" href="?download=draft-csv">Download ID-based draft CSV</a><a class="btn btn-outline-secondary" href="?download=masters">Download master reference CSV</a>
-<button type="button" class="btn btn-outline-secondary" onclick="window.print()">Print instructions / Save PDF</button></div>
-<p class="small text-muted mt-2 mb-0">Advanced draft files require exact database IDs per category/ward/stage. For normal officer responsibility comparisons use the templates and upload section above. PDF import is not yet available.</p></details>
+</section>
+<section id="rcd-config-pane"<?= !$configTab?' class="d-none"':'' ?>>
+<div class="alert alert-info"><strong>Configuration activation is not available yet.</strong> The current routing engine does not isolate existing complaints from newly approved responsibilities. Manual or ID-based uploads save proposed rules only. The spreadsheet comparison does not create a configuration draft automatically.</div>
 <?php if($ready):?><div class="row g-3 mb-3">
-<div class="col-lg-6"><form class="card content-card p-3 h-100" method="post"><?=csrf_field()?><input type="hidden" name="source_type" value="manual"><h2 class="h5">Manual routing change</h2>
+<div class="col-lg-12"><form class="card content-card p-3 h-100" method="post"><?=csrf_field()?><input type="hidden" name="source_type" value="manual"><h2 class="h5">Manual routing change</h2>
 <?php foreach(['department_id'=>'Department','category_id'=>'Category','zone_id'=>'Zone','ward_id'=>'Ward','stage_no'=>'Escalation stage','new_officer_id'=>'Proposed officer'] as $field=>$label):?>
 <label class="form-label mt-2" for="rcd-<?=$field?>"><?=e($label)?></label><select class="form-select" id="rcd-<?=$field?>" name="<?=$field?>" required><option value="">Select</option><?php foreach($field==='stage_no'?array_map(static fn($n)=>['id'=>$n,'label'=>'Level '.$n],range(1,6)):$masters[$field] as $m):?><option value="<?=(int)$m['id']?>"><?=e($m['label'].' (#'.$m['id'].')')?></option><?php endforeach;?></select>
 <?php endforeach;?>
 <label class="form-label mt-2">Proposed effective date</label><input class="form-control" type="date" name="effective_date" min="<?=e(date('Y-m-d'))?>" required>
 <label class="form-label mt-2">Official order reference</label><input class="form-control" name="order_reference" minlength="8" maxlength="255" required>
 <button class="btn btn-primary mt-3">Validate & save draft</button></form></div>
-<div class="col-lg-6"><form class="card content-card p-3 h-100" method="post" enctype="multipart/form-data"><?=csrf_field()?><input type="hidden" name="source_type" value="upload"><h2 class="h5">Advanced ID-based routing draft</h2><p>Only use the ID-based draft templates above. For existing ICCC Grievance or the new name-based templates, use the comparison section. Up to 1,000 proposed rules.</p><label class="form-label">Configuration file</label><input type="file" class="form-control" name="changes" accept=".xlsx,.csv" required>
+</div><?php endif;?>
+<details class="card content-card p-3 mb-3"><summary class="h5 mb-2">Advanced routing drafts & master IDs</summary><div class="d-flex flex-wrap gap-2">
+<?php if(class_exists('ZipArchive')&&class_exists('DOMDocument')):?><a class="btn btn-outline-success" href="?download=draft-xlsx">Download ID-based draft Excel</a><?php endif;?>
+<a class="btn btn-outline-success" href="?download=draft-csv">Download ID-based draft CSV</a><a class="btn btn-outline-secondary" href="?download=masters">Download master reference CSV</a>
+<button type="button" class="btn btn-outline-secondary" onclick="window.print()">Print instructions / Save PDF</button></div>
+<p class="small text-muted mt-2 mb-0">Advanced draft files require exact database IDs per category/ward/stage. They save proposals only, not actual officer mappings. PDF import is not yet available.</p>
+<?php if($ready):?><div class="mt-3"><form class="card content-card p-3 h-100" method="post" enctype="multipart/form-data"><?=csrf_field()?><input type="hidden" name="source_type" value="upload"><h2 class="h5">Import exact routing-rule proposals</h2><p>Optional advanced method. Only the ID-based draft templates are supported here. Saving a draft does not activate any rules. Up to 1,000 proposed rules.</p><label class="form-label">Configuration file</label><input type="file" class="form-control" name="changes" accept=".xlsx,.csv" required>
 <label class="form-label mt-2">Proposed effective date</label><input class="form-control" type="date" name="effective_date" min="<?=e(date('Y-m-d'))?>" required>
 <label class="form-label mt-2">Official order reference</label><input class="form-control" name="order_reference" minlength="8" maxlength="255" required>
-<button class="btn btn-primary mt-3">Validate & save draft</button><p class="small text-muted mt-3">No officer, ward or zone master is overwritten. The uploaded source is not retained; its SHA-256 and normalized rows are recorded.</p></form></div></div><?php endif;endif;?>
+<button class="btn btn-primary mt-3">Validate & save draft</button><p class="small text-muted mt-3">No officer, ward or zone master is overwritten. The uploaded source is not retained; its SHA-256 and normalized rows are recorded.</p></form></div><?php endif;?></details>
+
+<?php endif;?>
 <?php if($selected):?><div class="card content-card p-3 mb-3"><h2 class="h5">Draft #<?=(int)$selected['id']?> — proposed changes</h2><p><?=e($selected['order_reference'])?> · <?=e($selected['effective_date'])?> · <?=e($selected['source_type'])?></p><div class="table-responsive"><table class="table table-bordered align-middle"><thead><tr><th>Department / Category</th><th>Zone / Ward</th><th>Stage / Days</th><th>Previous exact rule officer</th><th>Proposed officer</th><th>Eligibility at draft creation</th></tr></thead><tbody><?php foreach($details as $r):?><tr><td><?=e($r['department_name'].' / '.$r['category_name'])?></td><td><?=e($r['zone_no'].' / '.$r['ward_no'])?></td><td>L<?=(int)$r['stage_no']?> / <?=(int)$r['period_days']?> days</td><td><?=e($r['previous_name']??($r['previous_officer_id']?'Officer #'.$r['previous_officer_id']:'No exact rule — dynamic routing'))?></td><td><?=e(($r['officer_name']??'Unknown').' (#'.$r['new_officer_id'].')')?></td><td><?=((int)$r['eligibility_now']?'Eligible under current rules':'Requires mapping / authority review')?></td></tr><?php endforeach;?></tbody></table></div><p class="small text-muted">This is a proposal, not a full routing-chain snapshot or proof of future eligibility. Existing assignments modified: 0. Publication unavailable.</p></div><?php endif;?>
 <div class="card content-card p-3"><h2 class="h5">Draft history</h2><div class="table-responsive"><table class="table table-hover"><thead><tr><th>Draft</th><th>Source</th><th>Proposed effective date</th><th>Order reference</th><th>Rows</th><th>Status</th></tr></thead><tbody><?php foreach($drafts as $d):?><tr><td><a href="?draft=<?=(int)$d['id']?>">#<?=(int)$d['id']?></a></td><td><?=e($d['source_type'])?></td><td><?=e($d['effective_date'])?></td><td><?=e($d['order_reference'])?></td><td><?=(int)$d['row_count']?></td><td>Draft — not active</td></tr><?php endforeach;if(!$drafts):?><tr><td colspan="6">No drafts saved.</td></tr><?php endif;?></tbody></table></div></div>
+<?php if($canEdit):?></section>
+<script>
+(function(){
+ const compare=document.getElementById('rcd-tab-compare'),config=document.getElementById('rcd-tab-config');
+ const cp=document.getElementById('rcd-compare-pane'),dp=document.getElementById('rcd-config-pane');
+ function show(which){
+  const c=which==='compare';cp.classList.toggle('d-none',!c);dp.classList.toggle('d-none',c);
+  [[compare,c],[config,!c]].forEach(([btn,on])=>{btn.classList.toggle('btn-primary',on);btn.classList.toggle('btn-outline-primary',!on);btn.setAttribute('aria-pressed',String(on));});
+ }
+ compare.addEventListener('click',()=>show('compare'));config.addEventListener('click',()=>show('config'));
+})();
+</script>
+<?php endif;?>
 <?php include __DIR__.'/../includes/employee-footer.php';?>

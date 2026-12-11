@@ -52,6 +52,7 @@ function e($s):string{return htmlspecialchars((string)$s,ENT_QUOTES,'UTF-8');}
 function csrf_field():string{return '<input type="hidden" name="csrf" value="fixture">';}
 $canEdit=true;$comparison=null;$comparisonSummary=[];ob_start();include __DIR__.'/../includes/iccc-configuration-comparison-view.php';$html=ob_get_clean();
 igc_test(str_contains($html,'Analyse &amp; Compare Configuration')&&str_contains($html,'name="igc_files[]"')&&str_contains($html,'multiple required')&&!str_contains($html,'name="igc_si"'),'Initial page shows a single multi-file input');
+igc_test(str_contains($html,'new DataTransfer()')&&str_contains($html,'queue.slice()')&&str_contains($html,'igc-clear-files')&&str_contains($html,'queue.splice(i,1)'),'Cumulative picker and removal controls rendered');
 $canEdit=false;ob_start();include __DIR__.'/../includes/iccc-configuration-comparison-view.php';igc_test(ob_get_clean()==='','Unauthorized view hidden');
 if(class_exists('ZipArchive')&&class_exists('DOMDocument')){
  $reference=igc_reference_xlsx();try{$wb=igc_workbook($reference);igc_test($wb['OFFICER RESPONSIBILITIES']===[igc_reference_headers()],'Default Excel headers identical to CSV');}finally{unlink($reference);}
