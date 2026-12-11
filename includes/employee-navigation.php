@@ -25,9 +25,9 @@ function employee_navigation(array $user): array
                 }
                 continue;
             }
-            $key = function_exists('role_feature_route') ? role_feature_route($path,$query,$user) : null;
-            if ($key !== null) {
-                if (!role_feature_allowed($user,$key)) continue;
+            $featureKey = function_exists('role_feature_route') ? role_feature_route($path,$query,$user) : null;
+            if ($featureKey !== null) {
+                if (!role_feature_allowed($user,$featureKey)) continue;
             } else {
                 if ($roles && !in_array($role,$roles,true)) continue;
                 if ($permission !== null && !can_access_permission($user,$permission)) continue;
@@ -91,21 +91,21 @@ function employee_navigation(array $user): array
     ]);
     $add('Administration','officers','Officer Management','bi-people',[
         ['officers.php','Officer directory','officers.view',[]],
-        ['officer-transfer.php','Officer & Complaint Transfer','masters.view',$admin],
-        ['masters.php?section=officers','Officer master','masters.view',$admin],
-        ['masters.php?section=mappings','Officer mapping','masters.view',$admin],
-        ['user-mapping-details.php','Mapping details','masters.view',$admin],
+        ['officer-transfer.php','Transfer & retirement','masters.view',$admin],
+        ['masters.php?section=officers','Add officer','masters.view',$admin],
+        ['masters.php?section=mappings','Responsibilities','masters.view',$admin],
+        ['user-mapping-details.php','Check service coverage','masters.view',$admin],
     ]);
     $add('Administration','settings','Master & Settings','bi-sliders',[
-        ['masters.php','Master data','masters.view',$admin],
+        ['masters.php','Departments & categories','masters.view',$admin],
         ['masters.php?section=allocations','Allocation rules','masters.view',$admin],
-        ['pdf-policy-review.php','PDF policy review','masters.view',$admin],
-        ['officer-approvals.php','Stage approvals','masters.view',$admin],
-        ['master-control.php','Advanced masters','masters.view',$admin],
+        ['pdf-policy-review.php','Escalation policies','masters.view',$admin],
+        ['officer-approvals.php','Officer approvals','masters.view',$admin],
+        ['master-control.php','Advanced checks','masters.view',$admin],
     ]);
     $add('Administration','users','Users & Permissions','bi-person-gear',[
-        ['users.php','Users and roles','users.view',$admin],
-        ['page-permissions.php','Page permissions','roles.view',$admin],
+        ['users.php','User accounts','users.view',$admin],
+        ['page-permissions.php','Role permissions','roles.view',$admin],
     ]);
     // Routing analysis exposes complaint data as well as master configuration.
     foreach ($groups as &$items) {

@@ -60,6 +60,8 @@ $detail=$ready&&$historyId?handover_query($pdo,'SELECT i.*,c.reference_no,o.offi
 $historyBatch=$ready&&$historyId?(handover_query($pdo,'SELECT * FROM officer_transfers WHERE id=?',[$historyId])[0]??null):null;
 include __DIR__.'/../includes/employee-header.php';
 ?>
+<?php require_once __DIR__.'/../includes/administration-workspace.php'; administration_workspace($user,'officers','officer-transfer.php','Hand over pending complaints','Choose the outgoing officer, reason and replacement. Preview every affected complaint before confirming. Keeping an officer active does not change their future responsibilities.'); ?>
+
 <div class="admin-heading"><div><span class="admin-eyebrow">Officer Management</span>
 <h1 class="fw-bold mb-1">Officer &amp; Complaint Transfer</h1>
 <p>Hand over pending complaints without changing their original dates, status or escalation deadlines.</p></div>

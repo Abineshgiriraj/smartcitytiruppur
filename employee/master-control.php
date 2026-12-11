@@ -159,6 +159,8 @@ switch ($tab) {
 
 include __DIR__ . '/../includes/employee-header.php';
 ?>
+<?php require_once __DIR__.'/../includes/administration-workspace.php'; administration_workspace($user,'settings','master-control.php','Advanced configuration checks','Use these technical records only when investigating a configuration issue. Regular officer, account and policy tasks are available in the main administration sections.'); ?>
+
 <div class="admin-heading">
   <div>
     <span class="admin-eyebrow">ICTS Master Administration</span>
@@ -208,8 +210,7 @@ include __DIR__ . '/../includes/employee-header.php';
   </div>
 <?php elseif ($tab==='roles'): ?>
   <div class="alert alert-info border-0">
-    Current access is controlled through PHP role checks and scoped queries. A legacy-style editable Role Page Mapper
-    and action-level permission matrix are <strong>not yet implemented</strong>; displaying roles here does not enable new permissions.
+    This is a read-only list of role records. Open Role Permissions to review and change the current page and action access settings.
   </div>
 <?php elseif ($tab==='escalations'): ?>
   <div class="alert alert-warning border-0">

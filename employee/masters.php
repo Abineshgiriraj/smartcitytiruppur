@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__ . '/../includes/bootstrap.php';
+require_once __DIR__.'/../includes/administration-safety.php';
 
 $user = require_roles(['Super Admin', 'Admin']);
 require_permission('masters.view');
@@ -29,6 +30,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $name = trim($_POST['category_name'] ?? '');
             $slaDays = (int)($_POST['sla_days'] ?? 0);
             if ($departmentId <= 0 || $name === '' || $slaDays <= 0) throw new RuntimeException('Department, category and SLA days are required.');
+            administration_require_active_parent($pdo,'departments',$departmentId);
             $pdo->prepare('INSERT INTO complaint_categories (department_id, category_name, sla_days, is_active) VALUES (?, ?, ?, 1)')
                 ->execute([$departmentId, $name, $slaDays]);
         } elseif ($action === 'add_zone') {
@@ -41,12 +43,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $zoneId = (int)($_POST['zone_id'] ?? 0);
             $wardNo = trim($_POST['ward_no'] ?? '');
             if ($zoneId <= 0 || $wardNo === '') throw new RuntimeException('Zone and ward number are required.');
+            administration_require_active_parent($pdo,'zones',$zoneId);
             $pdo->prepare('INSERT INTO wards (zone_id, ward_no, ward_name, is_active) VALUES (?, ?, ?, 1)')
                 ->execute([$zoneId, $wardNo, trim($_POST['ward_name'] ?? '') ?: null]);
         } elseif ($action === 'add_street') {
             $wardId = (int)($_POST['ward_id'] ?? 0);
             $street = trim($_POST['street_name'] ?? '');
             if ($wardId <= 0 || $street === '') throw new RuntimeException('Ward and street name are required.');
+            administration_require_active_parent($pdo,'wards',$wardId);
             $pdo->prepare('INSERT INTO streets (ward_id, street_name, is_active) VALUES (?, ?, 1)')
                 ->execute([$wardId, $street]);
         } elseif ($action === 'add_officer') {
@@ -204,7 +208,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } elseif ($action === 'delete_allocation') {
             $id = (int)($_POST['id'] ?? 0);
             if ($id <= 0) throw new RuntimeException('Invalid allocation rule.');
-            $pdo->prepare('DELETE FROM department_allocations WHERE id = ?')->execute([$id]);
+            throw new RuntimeException('Allocation rules are retained for history. Review the rule and deactivate it instead.');
         } elseif ($action === 'set_central_intake_officer') {
             $intakeId=(int)($_POST['intake_officer_id']??0);
             if($intakeId<=0)throw new RuntimeException('Enter a valid intake officer ID.');
@@ -249,7 +253,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             if (!in_array($table, $allowedTables, true) || $id <= 0) throw new RuntimeException('Invalid record.');
             if ($table==='officers') throw new RuntimeException('Use Officer & Complaint Transfer for departure. Direct officer status toggles are disabled.');
-            $pdo->exec("UPDATE `$table` SET is_active = IF(is_active = 1, 0, 1) WHERE id = " . $id);
+            if($table==='department_allocations'){
+                throw new RuntimeException('Review exact routing rule changes with the allocation configuration workflow; direct rule status toggles are temporarily disabled.');
+            }
+            $pdo->beginTransaction();
+            $change=administration_master_status($pdo,$table,$id);
+            audit_log((int)$user['id'],'master_status_changed',$table,$id,$change);
+            $pdo->commit();
         } else {
             throw new RuntimeException('Invalid master action.');
         }
@@ -258,7 +268,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         flash('success', 'Master data updated successfully.');
     } catch (Throwable $exception) {
         if ($pdo->inTransaction()) $pdo->rollBack();
-        flash('danger', APP_ENV === 'local' ? $exception->getMessage() : 'Unable to update master data.');
+        flash('danger', $exception instanceof PDOException ? 'Unable to update master data. Contact the system administrator.' : $exception->getMessage());
     }
 
     redirect('employee/masters.php?section=' . urlencode($section));
@@ -354,33 +364,31 @@ foreach ([
 
 include __DIR__ . '/../includes/employee-header.php';
 ?>
-<h1 class="h3 fw-bold mb-4">Master Management</h1>
+<?php require_once __DIR__.'/../includes/administration-workspace.php'; administration_workspace($user,in_array($section,['officers','mappings'],true)?'officers':'settings','masters.php?section='.$section,'Manage configuration','Choose a task. Changes can affect complaint registration or routing, so review responsibilities before saving.'); ?>
 
-<ul class="nav nav-tabs mb-4 no-print">
-    <?php foreach ([
-        'departments' => 'Departments',
-        'categories' => 'Categories',
-        'zones' => 'Zones',
-        'wards' => 'Wards',
-        'streets' => 'Streets',
-        'officers' => 'Officers',
-        'mappings' => 'Officer Mappings',
-        'allocations' => 'Department Allocation',
-        'settings' => 'Site Settings',
-    ] as $key => $label): ?>
-        <li class="nav-item"><a class="nav-link <?php echo $section === $key ? 'active' : ''; ?>" href="?section=<?php echo e($key); ?>"><?php echo e($label); ?></a></li>
-    <?php endforeach; ?>
-</ul>
-
+<?php
+$sectionHelp=[
+ 'departments'=>'Create or deactivate complaint departments. Active categories, officers and pending complaints block deactivation.',
+ 'categories'=>'Manage complaint types and response periods. Official PDF escalation policies must be reviewed separately.',
+ 'zones'=>'Manage municipal zones. Active wards block deactivation.',
+ 'wards'=>'Manage wards within active zones. Check streets and officer responsibilities before deactivating.',
+ 'streets'=>'These are street master records. Public locality suggestions currently use separate legacy locality data; this page does not edit those suggestions.',
+ 'officers'=>'Create a profile first, then add responsibilities and link a personal login. An active profile is not automatically eligible for every complaint.',
+ 'mappings'=>'Add recorded responsibilities to an active officer. Changes do not transfer pending complaints or grant formal stage approval.',
+ 'allocations'=>'Exact routing rules are advanced configuration. Existing rules are retained; direct delete and status toggles are disabled in this release.',
+ 'settings'=>'Update public support details and the fallback complaint intake officer.',
+];
+?>
+<div class="adw-help"><?=e($sectionHelp[$section]??'Review changes before saving.')?></div>
 <?php if ($section === 'departments'): ?>
 <div class="row g-4">
     <div class="col-lg-4"><form method="post" class="card content-card p-4"><?php echo csrf_field(); ?><input type="hidden" name="action" value="add_department"><h2 class="h5 fw-bold">Add Department</h2><label class="form-label">Department Name</label><input class="form-control mb-3" name="department_name" required><button class="btn btn-primary">Save Department</button></form></div>
-    <div class="col-lg-8"><?php $tableRows=$departments; $table='departments'; ?><div class="card content-card p-4"><div class="table-responsive"><table class="table table-bordered"><thead class="table-dark"><tr><th>Name</th><th>Status</th><th>Action</th></tr></thead><tbody><?php foreach ($tableRows as $row): ?><tr><td><?php echo e($row['department_name']); ?></td><td><?php echo (int)$row['is_active'] ? 'Active' : 'Inactive'; ?></td><td><form method="post"><?php echo csrf_field(); ?><input type="hidden" name="action" value="toggle"><input type="hidden" name="table" value="<?php echo e($table); ?>"><input type="hidden" name="id" value="<?php echo (int)$row['id']; ?>"><button class="btn btn-sm btn-outline-secondary">Toggle</button></form></td></tr><?php endforeach; ?></tbody></table></div></div></div>
+    <div class="col-lg-8"><?php $tableRows=$departments; $table='departments'; ?><div class="card content-card p-4"><div class="table-responsive"><table class="table table-bordered"><thead class="table-dark"><tr><th>Name</th><th>Status</th><th>Action</th></tr></thead><tbody><?php foreach ($tableRows as $row): ?><tr><td><?php echo e($row['department_name']); ?></td><td><?php echo (int)$row['is_active'] ? 'Active' : 'Inactive'; ?></td><td><form method="post"><?php echo csrf_field(); ?><input type="hidden" name="action" value="toggle"><input type="hidden" name="table" value="<?php echo e($table); ?>"><input type="hidden" name="id" value="<?php echo (int)$row['id']; ?>"><button class="btn btn-sm btn-outline-secondary"><?= (int)$row['is_active'] ? 'Deactivate' : 'Activate' ?></button></form></td></tr><?php endforeach; ?></tbody></table></div></div></div>
 </div>
 <?php elseif ($section === 'categories'): ?>
 <div class="row g-4">
     <div class="col-lg-4"><form method="post" class="card content-card p-4"><?php echo csrf_field(); ?><input type="hidden" name="action" value="add_category"><h2 class="h5 fw-bold">Add Complaint Category</h2><label class="form-label">Department</label><select class="form-select mb-3" name="department_id" required><option value="">Select</option><?php foreach ($departments as $row): ?><option value="<?php echo (int)$row['id']; ?>"><?php echo e($row['department_name']); ?></option><?php endforeach; ?></select><label class="form-label">Category Name</label><input class="form-control mb-3" name="category_name" required><label class="form-label">SLA Days</label><input class="form-control mb-3" type="number" min="1" name="sla_days" required><button class="btn btn-primary">Save Category</button></form></div>
-    <div class="col-lg-8"><div class="card content-card p-4"><div class="table-responsive"><table class="table table-bordered"><thead class="table-dark"><tr><th>Department</th><th>Category</th><th>SLA</th><th>Status</th><th>Action</th></tr></thead><tbody><?php foreach ($categories as $row): ?><tr><td><?php echo e($row['department_name']); ?></td><td><?php echo e($row['category_name']); ?></td><td><?php echo (int)$row['sla_days']; ?></td><td><?php echo (int)$row['is_active'] ? 'Active' : 'Inactive'; ?></td><td><form method="post"><?php echo csrf_field(); ?><input type="hidden" name="action" value="toggle"><input type="hidden" name="table" value="complaint_categories"><input type="hidden" name="id" value="<?php echo (int)$row['id']; ?>"><button class="btn btn-sm btn-outline-secondary">Toggle</button></form></td></tr><?php endforeach; ?></tbody></table></div></div></div>
+    <div class="col-lg-8"><div class="card content-card p-4"><div class="table-responsive"><table class="table table-bordered"><thead class="table-dark"><tr><th>Department</th><th>Category</th><th>SLA</th><th>Status</th><th>Action</th></tr></thead><tbody><?php foreach ($categories as $row): ?><tr><td><?php echo e($row['department_name']); ?></td><td><?php echo e($row['category_name']); ?></td><td><?php echo (int)$row['sla_days']; ?></td><td><?php echo (int)$row['is_active'] ? 'Active' : 'Inactive'; ?></td><td><form method="post"><?php echo csrf_field(); ?><input type="hidden" name="action" value="toggle"><input type="hidden" name="table" value="complaint_categories"><input type="hidden" name="id" value="<?php echo (int)$row['id']; ?>"><button class="btn btn-sm btn-outline-secondary"><?= (int)$row['is_active'] ? 'Deactivate' : 'Activate' ?></button></form></td></tr><?php endforeach; ?></tbody></table></div></div></div>
 </div>
 <?php elseif ($section === 'zones'): ?>
 <div class="row g-4"><div class="col-lg-4"><form method="post" class="card content-card p-4"><?php echo csrf_field(); ?><input type="hidden" name="action" value="add_zone"><h2 class="h5 fw-bold">Add Zone</h2><label class="form-label">Zone Number</label><input class="form-control mb-3" name="zone_no" required><label class="form-label">Zone Name</label><input class="form-control mb-3" name="zone_name"><button class="btn btn-primary">Save Zone</button></form></div><div class="col-lg-8"><div class="card content-card p-4"><table class="table table-bordered"><thead class="table-dark"><tr><th>Zone</th><th>Name</th><th>Status</th></tr></thead><tbody><?php foreach ($zones as $row): ?><tr><td><?php echo e($row['zone_no']); ?></td><td><?php echo e($row['zone_name']); ?></td><td><?php echo (int)$row['is_active'] ? 'Active' : 'Inactive'; ?></td></tr><?php endforeach; ?></tbody></table></div></div></div>
@@ -401,7 +409,7 @@ include __DIR__ . '/../includes/employee-header.php';
 <?php foreach($officers as $row):if(officer_stage_is_test_or_operator((int)$row['id'],(string)$row['officer_name']))continue;?><option value="<?=(int)$row['id']?>" <?=((int)($_GET['officer_id']??0)===(int)$row['id']?'selected':'')?>><?=e($officerLabel($row))?></option><?php endforeach;?></select>
 <label for="mapping-dept" class="form-label">Department (optional)</label><select id="mapping-dept" name="department_id" class="form-select mb-3"><option value="">None</option><?php foreach($departments as $row):if(!(int)$row['is_active'])continue;?><option value="<?=(int)$row['id']?>"><?=e($row['department_name'])?></option><?php endforeach;?></select>
 <label for="mapping-cat" class="form-label">Category (optional)</label><select id="mapping-cat" name="category_id" class="form-select mb-1"><option value="">None</option><?php foreach($categories as $row):if(!(int)$row['is_active'])continue;?><option data-dept="<?=(int)$row['department_id']?>" value="<?=(int)$row['id']?>"><?=e($row['department_name'].' / '.$row['category_name'])?></option><?php endforeach;?></select><small class="text-muted mb-3">Selecting a category also adds its department responsibility.</small>
-<label for="mapping-ward" class="form-label">Ward (optional)</label><select id="mapping-ward" name="ward_id" class="form-select mb-3"><option value="">None</option><?php $activeZones=array_map('intval',array_column(array_filter($zones,static fn($z)=>(int)$z['is_active']===1),'id'));foreach($wards as $row):if(!(int)$row['is_active']||!in_array((int)$row['zone_id'],$activeZones,true))continue;?><option value="<?=(int)$row['id']?>"><?=e('Zone '.$row['zone_no'].' / Ward '.$row['ward_no'])?></option><?php endforeach;?></select>
+<label for="mapping-ward" class="form-label">Ward (optional)</label><select id="mapping-ward" name="ward_id" class="form-select mb-3"><option value="">None</option><?php $activeZones=array_map('intval',array_column(array_filter($zones,static fn($z)=>(int)$z['is_active']===1),'id'));foreach($wards as $row):if(!(int)$row['is_active']||!in_array((int)$row['zone_id'],$activeZones,true))continue;?><option value="<?=(int)$row['id']?>"><?=e($row['zone_no'].' / '.$row['ward_no'])?></option><?php endforeach;?></select>
 <button class="btn btn-primary">Save Mapping</button></form></div>
 <div class="col-lg-7"><div class="card content-card p-4"><h2 class="h5 fw-bold">Existing Responsibilities</h2><label for="mapping-table-search" class="form-label">Find mapped officer</label><input type="search" id="mapping-table-search" class="form-control mb-3" placeholder="Search officer or responsibility">
 <div class="table-responsive"><table class="table table-bordered align-middle"><thead class="table-dark"><tr><th>Officer</th><th>Departments</th><th>Categories</th><th>Wards</th><th>Pending</th></tr></thead><tbody id="mapping-table">
@@ -551,8 +559,7 @@ include __DIR__ . '/../includes/employee-header.php';
                                 <td><?php echo (int)$row['escalation_days']; ?>d</td>
                                 <td><?php echo (int)$row['is_active'] ? '<span class="badge text-bg-success">Active</span>' : '<span class="badge text-bg-secondary">Inactive</span>'; ?></td>
                                 <td class="text-nowrap">
-                                    <form method="post" class="d-inline"><?php echo csrf_field(); ?><input type="hidden" name="action" value="toggle"><input type="hidden" name="table" value="department_allocations"><input type="hidden" name="id" value="<?php echo (int)$row['id']; ?>"><button class="btn btn-sm btn-outline-secondary">Toggle</button></form>
-                                    <form method="post" class="d-inline" onsubmit="return confirm('Delete this allocation rule?');"><?php echo csrf_field(); ?><input type="hidden" name="action" value="delete_allocation"><input type="hidden" name="id" value="<?php echo (int)$row['id']; ?>"><button class="btn btn-sm btn-outline-danger">Delete</button></form>
+                                    <span class="small text-muted">Retained rule — review configuration before changes</span>
                                 </td>
                             </tr>
                         <?php endforeach; ?>

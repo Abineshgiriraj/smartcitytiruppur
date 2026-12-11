@@ -272,6 +272,8 @@ if ($selectedCatId > 0) {
 
 include __DIR__ . '/../includes/employee-header.php';
 ?>
+<?php require_once __DIR__.'/../includes/administration-workspace.php'; administration_workspace($user,'settings','pdf-policy-review.php','Review official escalation policies','Select a complaint category and verify its official roles and response periods. Record approval only after checking the genuine municipal order.'); ?>
+
 
 <div class="admin-heading mb-3">
   <div>

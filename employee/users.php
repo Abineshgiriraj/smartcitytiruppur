@@ -3,6 +3,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../includes/bootstrap.php';
 require_once __DIR__ . '/../includes/officer-reconciliation.php';
 require_once __DIR__ . '/../includes/officer-login-contacts.php';
+require_once __DIR__.'/../includes/administration-safety.php';
 
 $currentUser = require_roles(['Super Admin', 'Admin']);
 require_permission('users.view');
@@ -173,7 +174,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 throw new RuntimeException('Invalid user account specified.');
             }
 
-            $existingStmt = $pdo->prepare('SELECT * FROM users WHERE id = ? LIMIT 1');
+            $pdo->beginTransaction();
+            $existingStmt = $pdo->prepare('SELECT * FROM users WHERE id = ? LIMIT 1 FOR UPDATE');
             $existingStmt->execute([$userId]);
             $existingUser = $existingStmt->fetch(PDO::FETCH_ASSOC);
             if (!$existingUser) {
@@ -200,8 +202,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
 
             $data = validate_user_account_input($pdo, $postInput, true, $userId, $isSuperAdmin);
-
-            $pdo->beginTransaction();
+            administration_account_guard($pdo,$currentUser,$existingUser,$newActive===0 || ($existingUser['role']==='Super Admin' && $data['role']!=='Super Admin'));
+            administration_officer_link_guard($pdo,$userId,$newActive===1 && $data['is_officer'] ? (int)$data['officer_id'] : 0);
 
             $params = [
                 $data['full_name'],
@@ -293,7 +295,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 throw new RuntimeException('This account is recorded as an official approver on stage approvals or escalation policies and cannot be deleted. Disable the account instead.');
             }
 
-            // Unlink any associated officer profile before deleting login row
+            administration_account_guard($pdo,$currentUser,$targetUser,true);
+            administration_officer_link_guard($pdo,$userId);
+            // Unlink only historical profiles with no pending work.
             $pdo->prepare('UPDATE officers SET user_id = NULL WHERE user_id = ?')->execute([$userId]);
             $pdo->prepare('DELETE FROM users WHERE id = ?')->execute([$userId]);
 
@@ -311,14 +315,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 throw new RuntimeException('You cannot disable the current active administrator account.');
             }
 
-            $pdo->prepare('UPDATE users SET is_active = IF(is_active = 1, 0, 1), updated_at = NOW() WHERE id = ?')->execute([$userId]);
-            flash('success', 'User account status updated.');
-        } elseif ($action === 'unlink_officer') {
-            $officerId = (int)($_POST['officer_id'] ?? 0);
-            if ($officerId > 0) {
-                $pdo->prepare('UPDATE officers SET user_id = NULL WHERE id = ?')->execute([$officerId]);
-                flash('success', 'Officer profile unlinked from login account.');
+            $pdo->beginTransaction();
+            $q=$pdo->prepare('SELECT id,role,is_active FROM users WHERE id=? FOR UPDATE');$q->execute([$userId]);$target=$q->fetch(PDO::FETCH_ASSOC);
+            if(!$target)throw new RuntimeException('User account not found.');
+            $disable=(int)$target['is_active']===1;
+            administration_account_guard($pdo,$currentUser,$target,$disable);
+            if($disable)administration_officer_link_guard($pdo,$userId);
+            if(!$disable && in_array($target['role'],['Officer','Field Officer'],true)){
+                $q=$pdo->prepare('SELECT id FROM officers WHERE user_id=? AND is_active=1 FOR UPDATE');$q->execute([$userId]);
+                if(count($q->fetchAll(PDO::FETCH_COLUMN))!==1)throw new RuntimeException('Review the linked active officer profile before enabling this login.');
             }
+            $pdo->prepare('UPDATE users SET is_active=?,updated_at=NOW() WHERE id=?')->execute([$disable?0:1,$userId]);
+            audit_log((int)$currentUser['id'],'user_status_changed','user',$userId,['is_active'=>$disable?0:1]);
+            $pdo->commit();
+            flash('success','User account status updated.');
+        } elseif ($action === 'unlink_officer') {
+            if(!$isSuperAdmin)throw new RuntimeException('Only a Super Admin can unlink a historical officer profile.');
+            $officerId = (int)($_POST['officer_id'] ?? 0);
+            $pdo->beginTransaction();
+            administration_officer_unlink_guard($pdo,$officerId);
+            $pdo->prepare('UPDATE officers SET user_id=NULL WHERE id=?')->execute([$officerId]);
+            audit_log((int)$currentUser['id'],'historical_officer_unlinked','officer',$officerId);
+            $pdo->commit();flash('success','Historical officer profile unlinked.');
         } elseif ($action === 'update_officer_phone') {
             $officerId = (int)($_POST['officer_id'] ?? 0);
             $newMobile = trim((string)($_POST['new_mobile'] ?? ''));
@@ -359,10 +377,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 $officerStats = db()->query("
     SELECT 
         COUNT(DISTINCT o.id) AS total_officers,
-        COUNT(DISTINCT CASE WHEN o.user_id IS NOT NULL AND u.is_active = 1 THEN o.id END) AS linked_officers,
-        COUNT(DISTINCT CASE WHEN o.user_id IS NULL OR u.id IS NULL OR u.is_active = 0 THEN o.id END) AS unlinked_officers
+        COUNT(DISTINCT CASE WHEN o.user_id IS NOT NULL AND u.is_active = 1 AND u.role IN ('Officer','Field Officer') THEN o.id END) AS linked_officers,
+        COUNT(DISTINCT CASE WHEN o.user_id IS NULL OR u.id IS NULL OR u.is_active = 0 OR u.role NOT IN ('Officer','Field Officer') THEN o.id END) AS unlinked_officers
     FROM officers o 
-    JOIN officer_department_map odm ON odm.officer_id = o.id
     LEFT JOIN users u ON u.id = o.user_id
     WHERE o.is_active = 1
 ")->fetch(PDO::FETCH_ASSOC);
@@ -472,6 +489,8 @@ $userListUrl = static function (array $changes = []) use ($userFilterRole, $user
 
 include __DIR__ . '/../includes/employee-header.php';
 ?>
+<?php require_once __DIR__.'/../includes/administration-workspace.php'; administration_workspace($currentUser,'accounts','users.php','Find or create employee logins','A login is separate from an officer profile. Create a login only for the intended employee; use Officer Management to review responsibilities or hand over work.'); ?>
+
 
 <div class="d-flex flex-column flex-md-row align-items-md-center justify-content-between gap-3 mb-4">
     <div>
@@ -500,7 +519,7 @@ include __DIR__ . '/../includes/employee-header.php';
                 <span class="badge bg-success-subtle text-success p-2 rounded-circle"><i class="bi bi-shield-check fs-5"></i></span>
             </div>
             <div class="h3 fw-bold mb-0 text-success" id="kpiLinkedCount"><?php echo number_format((int)$officerStats['linked_officers']); ?></div>
-            <div class="text-muted small mt-1">Accounts ready for Mobile OTP login</div>
+            <div class="text-muted small mt-1">Linked active personal officer accounts (delivery not tested)</div>
         </div>
     </div>
 
@@ -511,14 +530,14 @@ include __DIR__ . '/../includes/employee-header.php';
                 <span class="badge bg-warning-subtle text-warning p-2 rounded-circle"><i class="bi bi-hourglass-split fs-5"></i></span>
             </div>
             <div class="h3 fw-bold mb-0 text-warning" id="kpiUnlinkedCount"><?php echo number_format((int)$officerStats['unlinked_officers']); ?></div>
-            <div class="text-muted small mt-1">Eligible for one-click bulk provisioning</div>
+            <div class="text-muted small mt-1">Review profile and login requirements before provisioning</div>
         </div>
     </div>
 
     <div class="col-sm-6 col-lg-3">
         <div class="card content-card border-0 shadow-sm p-3">
             <div class="d-flex align-items-center justify-content-between mb-2">
-                <span class="text-muted small fw-semibold">Total User Accounts</span>
+                <span class="text-muted small fw-semibold">Active User Accounts</span>
                 <span class="badge bg-info-subtle text-info p-2 rounded-circle"><i class="bi bi-people fs-5"></i></span>
             </div>
             <div class="h3 fw-bold mb-0 text-dark" id="kpiTotalUsersCount"><?php echo number_format($totalUsersCount); ?></div>
@@ -530,8 +549,7 @@ include __DIR__ . '/../includes/employee-header.php';
 <div class="row g-4">
     <!-- 3. Left Column: Unified Single Account Creation Form -->
     <div class="col-xl-4">
-        <div class="card content-card border-0 shadow-sm p-4">
-            <h2 class="h5 fw-bold mb-2"><i class="bi bi-person-plus text-primary me-2"></i>Create Employee Account</h2>
+        <details class="card content-card border-0 shadow-sm p-4"><summary class="h5 fw-bold mb-2"><i class="bi bi-person-plus text-primary me-2"></i>Create Employee Account</summary>
             <p class="text-muted small mb-3">One unified form for both Field Officers and Administrative staff.</p>
 
             <form method="post" id="unifiedUserForm">
@@ -544,7 +562,7 @@ include __DIR__ . '/../includes/employee-header.php';
                     <select class="form-select form-select-lg" name="role" id="userRoleSelect" required onchange="handleRoleChange()">
                         <option value="Field Officer" selected>Field Officer (Municipal Field Staff)</option>
                         <option value="Officer">Officer</option>
-                        <option value="Super Admin">Super Admin</option>
+                        <?php if($isSuperAdmin):?><option value="Super Admin">Super Admin</option><?php endif;?>
                         <option value="Admin">Admin</option>
                         <option value="Commissioner">Commissioner</option>
                         <option value="Department Head">Department Head</option>
@@ -648,7 +666,7 @@ include __DIR__ . '/../includes/employee-header.php';
                     <i class="bi bi-check-circle me-1"></i> Save Account
                 </button>
             </form>
-        </div>
+        </details>
     </div>
 
     <!-- 4. Right Column: Users List Table -->
@@ -766,6 +784,7 @@ include __DIR__ . '/../includes/employee-header.php';
                                             $isSelfRow = ((int)$row['id'] === (int)$currentUser['id']);
                                             $canContactEdit = in_array($row['role'], ['Field Officer', 'Officer'], true) && can_access_permission($currentUser, 'users.manage');
                                             $canEditRow = $isSuperAdmin;
+                                            $canToggleRow = !$isSelfRow && ($isSuperAdmin || $row['role']!=='Super Admin') && can_access_permission($currentUser,'users.manage');
                                             $canDeleteRow = $isSuperAdmin && !$isSelfRow;
                                             $linkedOfficerLabel = $row['linked_officer_id']
                                                 ? ('#' . (int)$row['linked_officer_id'] . ' - ' . $row['linked_officer_name'] . ($row['linked_designation'] ? ' (' . $row['linked_designation'] . ')' : ''))
@@ -802,8 +821,8 @@ include __DIR__ . '/../includes/employee-header.php';
                                                     <i class="bi bi-gear me-1"></i>Manage
                                                 </button>
                                             <?php endif; ?>
-                                            <?php if (!$isSelfRow): ?>
-                                                <form method="post" class="d-inline">
+                                            <?php if ($canToggleRow): ?>
+                                                <form method="post" class="d-inline" onsubmit="return confirm('Change login access? Active officers must complete handover review before disabling.');">
                                                     <?php echo csrf_field(); ?>
                                                     <input type="hidden" name="action" value="toggle_user">
                                                     <input type="hidden" name="user_id" value="<?php echo (int)$row['id']; ?>">

@@ -195,6 +195,8 @@ if ($searched) {
 }
 include __DIR__ . '/../includes/employee-header.php';
 ?>
+<?php require_once __DIR__.'/../includes/administration-workspace.php'; administration_workspace($user,'officers','user-mapping-details.php','Check service coverage','Select a department, complaint category and ward to understand the recorded responsibilities and policy checks. This page does not assign complaints.'); ?>
+
 <div class="admin-heading">
   <div>
     <span class="admin-eyebrow">Complaint Administration / ICTS Comparison</span>

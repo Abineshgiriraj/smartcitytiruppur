@@ -188,6 +188,8 @@ try {
 
 include __DIR__.'/../includes/employee-header.php';
 ?>
+<?php require_once __DIR__.'/../includes/administration-workspace.php'; administration_workspace($user,'settings','officer-approvals.php','Record officer authorization','Record only verified official authority for the chosen category and escalation level. Use Allocation & Review to test current routing separately.'); ?>
+
 <div class="admin-heading">
   <div><span class="admin-eyebrow">Governed routing</span>
     <h1>Officer Stage Approvals</h1>

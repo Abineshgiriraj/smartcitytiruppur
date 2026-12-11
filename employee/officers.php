@@ -7,13 +7,15 @@ $search = trim((string)($_GET['q'] ?? ''));
 $search = mb_substr($search, 0, 100);
 $params = [];
 $where = ['1=1'];
-$status=(string)($_GET['status']??'active');
+$profileId=max(0,(int)($_GET['profile']??0));
+$status=(string)($_GET['status']??($profileId?'all':'active'));
 if(!in_array($status,['active','inactive','all'],true))$status='active';
 if($status!=='all')$where[]='o.is_active='.($status==='active'?'1':'0');
 $page=max(1,(int)($_GET['page']??1));$perPage=50;
+if($profileId){$where[]='o.id=?';$params[]=$profileId;}
 if ($search !== '') {
     $where[] = '(o.officer_name LIKE ? OR o.designation LIKE ? OR CAST(o.id AS CHAR) = ?)';
-    $params = ['%' . $search . '%', '%' . $search . '%',$search];
+    $params = array_merge($params,['%' . $search . '%', '%' . $search . '%',$search]);
 }
 if ($user['role'] === 'Department Head') {
     $where[] = 'EXISTS (SELECT 1 FROM officer_department_map m WHERE m.officer_id=o.id AND m.department_id=?)';
@@ -38,15 +40,50 @@ $statement = db()->prepare(
 );
 $statement->execute($params);
 $officers = $statement->fetchAll();
+$profile=$profileId?($officers[0]??null):null;
+$profileMaps=[];
+if($profile && $global){
+    foreach([
+      'Departments'=>'SELECT d.department_name label,d.is_active FROM officer_department_map m JOIN departments d ON d.id=m.department_id WHERE m.officer_id=? ORDER BY d.department_name',
+      'Complaint categories'=>'SELECT CONCAT(d.department_name," / ",c.category_name) label,c.is_active FROM officer_category_map m JOIN complaint_categories c ON c.id=m.category_id JOIN departments d ON d.id=c.department_id WHERE m.officer_id=? ORDER BY d.department_name,c.category_name',
+      'Service areas'=>'SELECT CONCAT(z.zone_no," / ",w.ward_no) label,(w.is_active AND z.is_active) is_active FROM officer_ward_map m JOIN wards w ON w.id=m.ward_id JOIN zones z ON z.id=w.zone_id WHERE m.officer_id=? ORDER BY z.zone_no,w.ward_no',
+    ] as $name=>$sql){$p=db()->prepare($sql);$p->execute([$profileId]);$profileMaps[$name]=$p->fetchAll(PDO::FETCH_ASSOC);}
+}
+$summary=null;
+if($global){$summary=db()->query("SELECT COUNT(*) total,SUM(is_active=1) active,SUM(is_active=0) inactive,
+    SUM(is_active=1 AND NOT EXISTS(SELECT 1 FROM users u WHERE u.id=o.user_id AND u.is_active=1 AND u.role IN ('Officer','Field Officer'))) login_issues,
+    SUM(is_active=1 AND (TRIM(COALESCE(o.designation,''))='' OR NOT EXISTS(SELECT 1 FROM officer_department_map m WHERE m.officer_id=o.id))) setup_issues
+    FROM officers o")->fetch(PDO::FETCH_ASSOC);}
 include __DIR__ . '/../includes/employee-header.php';
 ?>
-<div class="admin-heading">
- <div><span class="admin-eyebrow">Organization</span><h1 class="fw-bold mb-1">Officer Directory</h1><p>Current officer master records and assignment coverage from Smart City Tiruppur.</p></div>
- <?php if (in_array($user['role'],['Super Admin','Admin'],true)): ?>
- <a class="btn btn-primary" href="<?php echo e(url('employee/masters.php?section=officers')); ?>"><i class="bi bi-person-plus me-1"></i> Manage Officers</a>
- <?php endif; ?>
+<?php require_once __DIR__.'/../includes/administration-workspace.php'; administration_workspace($user,'officers','officers.php','Find and manage officers','Search active employees first. Open a profile to see actual responsibilities, complaint workload and login status.'); ?>
+
+<?php if($summary):?>
+<div class="row g-2 mb-3">
+<?php foreach([['Active officers','active'],['Historical / inactive','inactive'],['Active without eligible login','login_issues'],['Active missing title or department','setup_issues']] as [$label,$key]):?>
+<div class="col-6 col-xl-3"><div class="adw-kpi"><span class="small"><?=e($label)?></span><strong><?=number_format((int)$summary[$key])?></strong></div></div>
+<?php endforeach;?>
+</div><?php endif;?>
+<?php if($profileId):?>
+<div class="card content-card p-3 mb-3 adw-profile">
+<a href="<?=e(url('employee/officers.php'))?>" class="small mb-2">← Back to directory</a>
+<?php if(!$profile):?><p class="mb-0">Officer not found within your permitted scope.</p>
+<?php else:?><h2 class="h5 fw-bold"><?=e($profile['officer_name']?:'Name not recorded')?> <small class="text-muted">#<?=$profileId?></small></h2>
+<p class="text-muted"><?=e($profile['designation']?:'Designation not recorded')?> · <?=$profile['is_active']?'Active':'Historical / inactive'?></p>
+<?php if($global):?>
+<div class="row g-2 mb-3"><div class="col-md-6"><div class="adw-kpi">Pending complaints<strong><?=number_format((int)$profile['pending'])?></strong></div></div><div class="col-md-6"><div class="adw-kpi">Linked login<strong class="fs-5"><?=$profile['login_ready']?'Active officer account':'Needs login review'?></strong></div></div></div>
+<?php foreach($profileMaps as $name=>$rows):?><details class="border rounded p-2 mb-2" open><summary class="fw-semibold"><?=e($name)?> (<?=count($rows)?>)</summary>
+<?php if(!$rows):?><p class="small text-muted mb-0">No responsibility recorded.</p><?php else:?><ul class="small mt-2"><?php foreach($rows as $row):?><li><?=e($row['label'])?><?= $row['is_active']?'':' — inactive master record' ?></li><?php endforeach;?></ul><?php endif;?></details><?php endforeach;?>
+<div class="d-flex gap-2 flex-wrap mt-3"><?php
+administration_task_link($user,'masters.php?section=mappings&officer_id='.$profileId,'officer-mapping','Manage responsibilities');
+administration_task_link($user,'officer-transfer.php?source='.$profileId,'officer-transfer','Review handover');
+administration_task_link($user,'users.php?user_search='.rawurlencode((string)$profile['officer_name']),'users','Find login account');
+administration_task_link($user,'master-control.php?tab=designations&q='.rawurlencode((string)$profile['officer_name']),'advanced-masters','Review designation');
+?></div>
+<p class="small text-muted mt-2 mb-0">Recorded responsibilities and login status do not establish official escalation authorization. Use Allocation & Review to test specific routing.</p>
+<?php endif;endif;?>
 </div>
-<div class="alert alert-info border-0"><i class="bi bi-info-circle me-2"></i>Officer designations may be blank. Escalation roles must be verified separately before automatic escalation is enabled.</div>
+<?php endif;?>
 <div class="card content-card p-4">
   <form method="get" class="row g-2 mb-4">
     <div class="col-lg-6"><label for="officerSearch" class="form-label">Find officer</label><input class="form-control" id="officerSearch" name="q" value="<?php echo e($search); ?>" placeholder="Search by name, designation or ID"></div>
@@ -58,7 +95,7 @@ include __DIR__ . '/../includes/employee-header.php';
   <table class="table table-hover align-middle mb-0"><thead><tr><th>ID</th><th>Officer</th><th>Designation</th><th>Departments</th><th>Categories</th><th>Wards</th><?php if($global):?><th>Pending</th><th>Officer login</th><?php endif;?><th>Status</th><?php if(in_array($user['role'],['Super Admin','Admin'],true)&&role_feature_allowed($user,'officer-transfer')&&can_access_permission($user,'masters.manage')&&can_access_permission($user,'complaints.update')):?><th>Action</th><?php endif;?></tr></thead><tbody>
   <?php if (!$officers): ?><tr><td colspan="10" class="admin-empty">No matching officers.</td></tr><?php endif; ?>
   <?php foreach ($officers as $row): ?><tr>
-    <td><?php echo (int)$row['id']; ?></td><td class="fw-semibold"><?php echo e(trim((string)$row['officer_name'])?:('Name not recorded (#'.$row['id'].')')); ?></td>
+    <td><?php echo (int)$row['id']; ?></td><td class="fw-semibold"><a href="<?=e(url('employee/officers.php?profile='.(int)$row['id']))?>"><?php echo e(trim((string)$row['officer_name'])?:('Name not recorded (#'.$row['id'].')')); ?></a></td>
     <td><?php echo $row['designation'] ? e($row['designation']) : '<span class="text-warning">Not recorded</span>'; ?></td>
     <td><?php echo (int)$row['departments']; ?></td><td><?php echo (int)$row['categories']; ?></td><td><?php echo (int)$row['wards']; ?></td>
     <?php if($global):?><td><?=(int)$row['pending']?></td><td><?=($row['login_ready']?'Active':'Check login')?></td><?php endif;?>
