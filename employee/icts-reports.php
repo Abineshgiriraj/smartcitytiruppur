@@ -92,17 +92,17 @@ $dimensionDefinitions = [
         'Department / Category',
     ],
     'zone-source' => [
-        "CONCAT('Zone ', z.zone_no, ' / ', COALESCE(NULLIF(c.source,''), 'Unknown'))",
+        "CONCAT(z.zone_no, ' / ', COALESCE(NULLIF(c.source,''), 'Unknown'))",
         'z.id, z.zone_no, c.source',
         'Zone / Source',
     ],
     'zone-category' => [
-        "CONCAT('Zone ', z.zone_no, ' / ', cc.category_name)",
+        "CONCAT(z.zone_no, ' / ', cc.category_name)",
         'z.id, z.zone_no, cc.id, cc.category_name',
         'Zone / Category',
     ],
     'ward' => [
-        "CONCAT('Zone ', z.zone_no, ' / Ward ', w.ward_no)",
+        "CONCAT(z.zone_no, ' / ', w.ward_no)",
         'z.id, z.zone_no, w.id, w.ward_no',
         'Ward',
     ],

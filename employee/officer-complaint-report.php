@@ -407,10 +407,10 @@ include __DIR__.'/../includes/employee-header.php';
         </select></div>
     <?php endif; ?>
     <div class="ocr-field"><label for="ocr-zone">Zone</label><select class="form-select" id="ocr-zone" name="zone_id">
-      <option value="0">All zones</option><?php foreach($zones as $z): ?><option value="<?php echo (int)$z['id']; ?>" <?php echo $zoneId===(int)$z['id']?'selected':''; ?>>Zone <?php echo e($z['zone_no']); ?></option><?php endforeach; ?>
+      <option value="0">All zones</option><?php foreach($zones as $z): ?><option value="<?php echo (int)$z['id']; ?>" <?php echo $zoneId===(int)$z['id']?'selected':''; ?>><?php echo e($z['zone_no']); ?></option><?php endforeach; ?>
     </select></div>
     <div class="ocr-field"><label for="ocr-ward">Ward</label><select class="form-select" id="ocr-ward" name="ward_id">
-      <option value="0">All wards</option><?php foreach($wards as $w): ?><option value="<?php echo (int)$w['id']; ?>" <?php echo $wardId===(int)$w['id']?'selected':''; ?>>Ward <?php echo e($w['ward_no']); ?></option><?php endforeach; ?>
+      <option value="0">All wards</option><?php foreach($wards as $w): ?><option value="<?php echo (int)$w['id']; ?>" <?php echo $wardId===(int)$w['id']?'selected':''; ?>><?php echo e($w['ward_no']); ?></option><?php endforeach; ?>
     </select></div>
     <div class="ocr-field"><label for="ocr-status">Complaint status</label><select class="form-select" id="ocr-status" name="status">
       <option value="">All statuses</option><?php foreach(complaint_display_statuses() as $statusName): ?>
@@ -481,7 +481,7 @@ include __DIR__.'/../includes/employee-header.php';
             <tr>
               <td><strong><?php echo e($case['reference_no']?:('#'.$case['id'])); ?></strong><small class="d-block text-muted">Registered <?php echo e(ocr_date($case['created_at'])); ?></small></td>
               <td><?php echo e($case['department_name']?:'Unmapped'); ?><small class="d-block text-muted"><?php echo e($case['category_name']?:'Unmapped'); ?></small></td>
-              <td>Zone <?php echo e($case['zone_no']??'—'); ?> / Ward <?php echo e($case['ward_no']??'—'); ?></td>
+              <td><?php echo e($case['zone_no']??'—'); ?> / <?php echo e($case['ward_no']??'—'); ?></td>
               <td><span class="ocr-status"><?php echo e(complaint_display_status(db(),$case)); ?></span></td>
               <td><?php echo e(ocr_date($case['handled_at'])); ?></td>
               <td><?php echo e(ocr_date($case['due_at'])); ?></td>
