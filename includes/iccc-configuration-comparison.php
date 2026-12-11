@@ -3,7 +3,9 @@ declare(strict_types=1);
 /** ICCC Grievance comparison only. No persistence, routing changes or complaint updates. */
 require_once __DIR__.'/routing-configuration-drafts.php';
 function igc_tabs():array{return ['SI','AE/JE','BILL COLLECTORS'];}
-function igc_tab_key(string $s):string{return strtoupper(trim($s));}
+function igc_tab_key(string $s):string{
+ $s=strtoupper(trim($s));return in_array($s,['AE_JE','AE-JE','AE JE','AEJE'],true)?'AE/JE':$s;
+}
 function igc_template(string $tab):array{
  return match($tab){
  'SI'=>[['SANITARY INSPECTOR WARD DETAILS'],['S.No','Zone','SI Details','Ward','Contact Number']],

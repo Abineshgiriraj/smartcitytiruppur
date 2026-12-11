@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/../includes/iccc-configuration-comparison.php';
 function igc_test(bool $ok,string $msg):void{if(!$ok)throw new RuntimeException($msg);}
+igc_test(igc_tab_key('AE_JE')==='AE/JE'&&igc_tab_key('AE-JE')==='AE/JE','Excel-safe tab names');
 $si=igc_parse([['SANITARY INSPECTOR WARD DETAILS'],['S.No','Zone','SI Details','Ward','Contact Number'],['1','1','A Person','1,9','9999912345'],['2','','B Person','SO - Zone 1','8888812345'],['','','','21,22'],['S.R.I'],['S.No','Zone','SRI Details','Ward','Contact Number'],['1','4','C Person','36.37','7777712345']],'SI');
 igc_test(count($si)===3&&$si[1]['role']==='SO'&&str_contains($si[1]['scope'],'continuation')&&$si[2]['role']==='SRI','SI sections and continuation');
 $ae=igc_parse([['AE/JE DETAILS'],['ZONE 1','A Person','AE/JE','9999912345','1,9','ENG-WORKS'],['','B Person','AE/JE','8888812345','old 23',''],['ZONE 2','C Person','AE/JE','7777712345','ZONE -2 FULL','WATER SUPPLY'],['','','','','ZONE -2 FULL','ENG-SEWAGE'],['','','','','LOCATION'],['','Do not import','AE/JE','6666612345','1','']],'AE/JE');
