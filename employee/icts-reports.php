@@ -22,7 +22,7 @@ if (!isset($reportOptions[$type])) $type = 'department';
 $reportOptions = array_filter($reportOptions, static fn($key) => role_feature_allowed($user,'icts-'.$key), ARRAY_FILTER_USE_KEY);
 if (!isset($reportOptions[$type])) role_feature_deny();
 
-$fromDate = (string)($_GET['from_date'] ?? date('Y-m-01'));
+$fromDate = (string)($_GET['from_date'] ?? ($type==='periodical'?date('Y-m-d',strtotime('-6 days')):date('Y-m-01')));
 $toDate = (string)($_GET['to_date'] ?? date('Y-m-d'));
 if (!valid_date($fromDate)) $fromDate = date('Y-m-01');
 if (!valid_date($toDate)) $toDate = date('Y-m-d');
@@ -41,9 +41,16 @@ $dateColumn = match ($type) {
     'employee-escalation' => 'ce.escalated_at',
     default => 'c.created_at',
 };
-$where[] = "$dateColumn >= ? AND $dateColumn < DATE_ADD(?, INTERVAL 1 DAY)";
-$params[] = $fromDate;
-$params[] = $toDate;
+// Periodical is a current backlog cohort, not monthly registrations.
+if ($type === 'periodical') {
+    $where[] = "c.created_at < DATE_ADD(?, INTERVAL 1 DAY)";
+    $params[] = $toDate;
+    $where[] = "c.status NOT IN ('Resolved','Closed','Rejected')";
+} else {
+    $where[] = "$dateColumn >= ? AND $dateColumn < DATE_ADD(?, INTERVAL 1 DAY)";
+    $params[] = $fromDate;
+    $params[] = $toDate;
+}
 if ($departmentId) { $where[] = 'c.department_id = ?'; $params[] = $departmentId; }
 if ($zoneId) { $where[] = 'c.zone_id = ?'; $params[] = $zoneId; }
 
@@ -94,11 +101,6 @@ $dimensionDefinitions = [
         'z.id, z.zone_no, cc.id, cc.category_name',
         'Zone / Category',
     ],
-    'periodical' => [
-        "DATE_FORMAT(c.created_at, '%Y-%m')",
-        "DATE_FORMAT(c.created_at, '%Y-%m')",
-        'Month',
-    ],
     'ward' => [
         "CONCAT('Zone ', z.zone_no, ' / Ward ', w.ward_no)",
         'z.id, z.zone_no, w.id, w.ward_no',
@@ -117,7 +119,24 @@ $dimensionDefinitions = [
     ],
 ];
 
-if ($type === 'rating') {
+if ($type === 'periodical') {
+    require_once __DIR__.'/../includes/periodical-report.php';
+    $sql = "SELECT c.zone_id, z.zone_no, c.department_id, d.department_name,
+          SUM(CASE WHEN c.created_at < ? THEN 1 ELSE 0 END) AS opening,
+          SUM(CASE WHEN c.created_at >= ? THEN 1 ELSE 0 END) AS during,
+          COUNT(*) AS pending,
+          SUM(CASE WHEN DATEDIFF(CURRENT_DATE(),c.created_at)<30 THEN 1 ELSE 0 END) AS age0,
+          SUM(CASE WHEN DATEDIFF(CURRENT_DATE(),c.created_at)>=30 AND DATEDIFF(CURRENT_DATE(),c.created_at)<60 THEN 1 ELSE 0 END) AS age30,
+          SUM(CASE WHEN DATEDIFF(CURRENT_DATE(),c.created_at) BETWEEN 60 AND 90 THEN 1 ELSE 0 END) AS age60,
+          SUM(CASE WHEN DATEDIFF(CURRENT_DATE(),c.created_at)>90 THEN 1 ELSE 0 END) AS age90
+        FROM complaints c
+        LEFT JOIN zones z ON z.id=c.zone_id
+        LEFT JOIN departments d ON d.id=c.department_id
+        WHERE $whereSql
+        GROUP BY c.zone_id,z.zone_no,c.department_id,d.department_name";
+    $params=array_merge([$fromDate,$fromDate],$params);
+    $columns=periodical_columns();
+} elseif ($type === 'rating') {
     $sql = "SELECT CONCAT(f.rating,' star') AS label,
                    COUNT(*) AS responses
             FROM feedback f
@@ -191,6 +210,30 @@ if ($type === 'zone-source') {
     $rows = $zoneSourceData['flat'];
 }
 // zone-source-data:end
+if ($type==='periodical') {
+    // Include empty active zones only when they are within the original role scope.
+    $emptyZones=[];
+    $zoneQuery='SELECT id,zone_no FROM zones WHERE is_active=1';
+    $zoneParams=[];
+    if($zoneId){$zoneQuery.=' AND id=?';$zoneParams[]=$zoneId;}
+    if(!can_manage_all_complaints($user)){
+        switch($user['role']){
+            case 'Department Head':
+                if(!(int)($user['department_id']??0) || ($departmentId && $departmentId!==(int)$user['department_id']))$zoneQuery.=' AND 1=0';
+                break;
+            case 'Zone Officer':
+                $zoneQuery.=' AND id=?';$zoneParams[]=(int)($user['zone_id']??0);break;
+            case 'Ward Officer':
+                $zoneQuery.=' AND id IN (SELECT zone_id FROM wards WHERE id=?)';$zoneParams[]=(int)($user['ward_id']??0);break;
+            case 'Call Centre':case 'Report User':break;
+            default:$zoneQuery.=' AND 1=0';
+        }
+    }
+    $zs=db()->prepare($zoneQuery);$zs->execute($zoneParams);
+    $periodical=periodical_data($rows,$zs->fetchAll(PDO::FETCH_ASSOC));
+    $rows=$periodical['rows'];
+    $periodicalNote=periodical_note($periodical);
+}
 
 if ($export === 'csv') {
     header('Content-Type: text/csv; charset=utf-8');
@@ -200,7 +243,8 @@ if ($export === 'csv') {
     if ($out === false) exit;
     fwrite($out, "\xEF\xBB\xBF");
     fputcsv($out, array_values($columns));
-    foreach ($rows as $row) {
+    $csvRows=$type==='periodical'?array_merge($rows,[['label'=>'Total']+$periodical['total']]):$rows;
+    foreach ($csvRows as $row) {
         $safeValues = [];
         foreach (array_keys($columns) as $field) {
             $value = (string)($row[$field] ?? '');
@@ -209,6 +253,10 @@ if ($export === 'csv') {
             $safeValues[] = $value;
         }
         fputcsv($out, $safeValues);
+    }
+    if($type==='periodical'){
+        fputcsv($out,[]);
+        fputcsv($out,['Report definition',$periodicalNote]);
     }
     fclose($out);
     exit;
@@ -248,7 +296,7 @@ if ($type === 'zone-source') {
 if (($_GET['export'] ?? '') === 'print') {
     require_once __DIR__ . '/../includes/report-print.php';
 
-    $numeric = array_values(array_intersect(
+    $numeric = $type==='periodical'?array_slice(array_keys($columns),1):array_values(array_intersect(
         array_keys($columns),
         [
             'received', 'resolved', 'pending',
@@ -285,10 +333,12 @@ if (($_GET['export'] ?? '') === 'print') {
             'Generated by' => $user['full_name']
                 ?? $user['role'] ?? 'Employee'
         ],
-        'Report based on the selected filters and returned records.',
+        $type==='periodical'?$periodicalNote:'Report based on the selected filters and returned records.',
         $totals,
         $numeric,
-        $type === 'rating' ? 'portrait' : 'landscape'
+        $type === 'rating' ? 'portrait' : 'landscape',
+        $type!=='periodical',
+        $type==='periodical'?'Total':'Total (shown rows)'
     );
 }
 
@@ -353,10 +403,6 @@ include __DIR__ . '/../includes/employee-header.php';
         </div>
         <span class="admin-pill">Read-only report</span>
       </div>
-      <!-- zone-source-screen:start -->
-      <?php if ($type === 'zone-source'): ?>
-        <?php icts_zone_source_styles(); icts_zone_source_tables($zoneSourceData); ?>
-      <?php else: ?>
       <div class="table-responsive">
         <table class="table table-hover table-bordered align-middle mb-0">
           <thead><tr><?php foreach ($columns as $heading): ?><th><?php echo e($heading); ?></th><?php endforeach; ?></tr></thead>
@@ -367,15 +413,16 @@ include __DIR__ . '/../includes/employee-header.php';
                 <td><?php echo e($row[$field] ?? ''); ?></td>
               <?php endforeach; ?>
             </tr><?php endforeach; ?>
+            <?php if($type==='periodical' && $rows):?><tr class="table-info fw-bold"><?php foreach(array_keys($columns) as $field):?><td><?=e($field==='label'?'Total':$periodical['total'][$field])?></td><?php endforeach;?></tr><?php endif;?>
           </tbody>
         </table>
       </div>
-      <?php endif; ?>
-      <!-- zone-source-screen:end -->
       <p class="text-muted small mt-3 mb-0">
+        <?php if($type==='periodical'):?><?=e($periodicalNote)?><?php else:?>
         Reports reflect current complaint status for records created in the selected period (except escalation and rating reports, which use event dates).
         "Reopened" means a recorded reopen event; it is not necessarily an ICTS "Repeated Complaint".
         Officer statistics use current assignments, not all historical disposals. <?php if ($type==='zone-source'): ?>Grand Total includes all matching groups.<?php else: ?>Output is limited to 500 groups.<?php endif; ?>
+        <?php endif; ?>
       </p>
     </div>
   </div>

@@ -23,14 +23,14 @@ function report_print_link(array $changes = []): string
 }
 
 function render_print_report(string $title, array $columns, iterable $rows, array $meta = [],
-    string $note = '', array $totals = [], array $numeric = [], string $orientation = 'landscape'): never
+    string $note = '', array $totals = [], array $numeric = [], string $orientation = 'landscape', bool $showSerial = true, string $totalLabel = 'Total (shown rows)'): never
 {
     $orientation = $orientation === 'portrait' ? 'portrait' : 'landscape';
     $backQuery = $_GET;
     unset($backQuery['export']);
     $backUrl = '?' . http_build_query($backQuery, '', '&', PHP_QUERY_RFC3986);
     $fields = array_keys($columns);
-    $n = count($fields) + 1;
+    $n = count($fields) + ($showSerial?1:0);
     $escape = static fn($v): string => htmlspecialchars((string)($v ?? ''), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
     $weights = [];
     foreach ($fields as $field) {
@@ -42,8 +42,9 @@ function render_print_report(string $title, array $columns, iterable $rows, arra
             default => 1.25,
         };
     }
-    $sum = array_sum($weights) + 0.65;
-    $font = count($fields) > 10 ? '8.5pt' : '9.5pt';
+    if(!$showSerial && count($fields)>=15)$weights[$fields[0]]=1.55;
+    $sum = array_sum($weights) + ($showSerial?0.65:0);
+    $font = !$showSerial && count($fields)>=15?'7.5pt':(count($fields)>10?'8.5pt':'9.5pt');
     $generated = (new DateTimeImmutable('now', new DateTimeZone('Asia/Kolkata')))->format('d M Y, h:i A') . ' IST';
     header('Content-Type: text/html; charset=utf-8');
     header('Cache-Control: no-store, private');
@@ -114,7 +115,7 @@ h1{margin:4mm 0 3mm;text-align:center;font-size:15pt;line-height:1.25}
 <main class="sheet">
 <table class="report-table">
 <colgroup>
-<col style="width:<?= 100*0.65/$sum ?>%">
+<?php if($showSerial):?><col style="width:<?= 100*0.65/$sum ?>%"><?php endif;?>
 <?php foreach ($fields as $field): ?><col style="width:<?= 100*$weights[$field]/$sum ?>%"><?php endforeach; ?>
 </colgroup>
 <thead>
@@ -134,16 +135,16 @@ h1{margin:4mm 0 3mm;text-align:center;font-size:15pt;line-height:1.25}
 <span><b>Generated on:</b> <?= $escape($generated) ?></span>
 </div>
 </th></tr>
-<tr><th class="serial" scope="col">S.No</th>
+<tr><?php if($showSerial):?><th class="serial" scope="col">S.No</th><?php endif;?>
 <?php foreach ($columns as $field => $label): ?><th scope="col" class="<?= in_array($field,$numeric,true)?'num':'' ?>"><?= $escape($label) ?></th><?php endforeach; ?></tr>
 </thead>
 <tbody>
 <?php $serial=0; foreach ($rows as $row): $serial++; ?>
-<tr><td class="serial"><?= $serial ?></td>
+<tr><?php if($showSerial):?><td class="serial"><?= $serial ?></td><?php endif;?>
 <?php foreach ($fields as $field): ?><td class="<?= in_array($field,$numeric,true)?'num':'' ?>"><?= $escape($row[$field] ?? '—') ?></td><?php endforeach; ?></tr>
 <?php endforeach; if (!$serial): ?><tr><td colspan="<?= $n ?>">No records match the selected filters.</td></tr><?php endif; ?>
-<?php if ($serial && $totals): ?><tr class="totals"><td></td>
-<?php foreach ($fields as $i=>$field): ?><td class="<?= in_array($field,$numeric,true)?'num':'' ?>"><?= $escape($i===0 ? 'Total (shown rows)' : ($totals[$field] ?? '—')) ?></td><?php endforeach; ?></tr><?php endif; ?>
+<?php if ($serial && $totals): ?><tr class="totals"><?php if($showSerial):?><td></td><?php endif;?>
+<?php foreach ($fields as $i=>$field): ?><td class="<?= in_array($field,$numeric,true)?'num':'' ?>"><?= $escape($i===0 ? $totalLabel : ($totals[$field] ?? '—')) ?></td><?php endforeach; ?></tr><?php endif; ?>
 </tbody>
 </table>
 <p class="report-note"><?= $serial ?> row(s) printed. <?= $escape($note) ?></p>
