@@ -223,7 +223,7 @@ function igc_compare_rows(array $rows,array $people,array $masterWards,callable 
    $deptMissing=array_values(array_diff(igc_department_keys($r['department']),igc_department_keys(implode('|',$deps))));
    if($deptMissing)$notes[]='Explicit department text not matched to current mapping; verify aliases and authority';
   }
-  $result[]=['tab'=>$r['tab'],'row'=>$r['row'],'name'=>$r['name'],'role'=>$r['role'],'zone'=>$r['zone'],'scope'=>$r['scope'],'department'=>$r['department'],'status'=>$status,'candidate_ids'=>$candidateIds,'officer_id'=>$person?(int)$person['id']:null,'current_name'=>$person['officer_name']??'','designation'=>$person['designation']??'','departments'=>$deps,'categories'=>$cats,'current_zones'=>$zones,'current_wards'=>$current,'target'=>$target,'scope_valid'=>$scopeValid,'missing'=>$missing,'extra'=>$extra,'department_difference'=>$deptMissing!==[],'designation_difference'=>$designationDiff,'zone_difference'=>$zoneDiff,'notes'=>$notes];
+  $result[]=['source_file'=>$r['source_file']??'','tab'=>$r['tab'],'row'=>$r['row'],'name'=>$r['name'],'role'=>$r['role'],'zone'=>$r['zone'],'scope'=>$r['scope'],'department'=>$r['department'],'status'=>$status,'candidate_ids'=>$candidateIds,'officer_id'=>$person?(int)$person['id']:null,'current_name'=>$person['officer_name']??'','designation'=>$person['designation']??'','departments'=>$deps,'categories'=>$cats,'current_zones'=>$zones,'current_wards'=>$current,'target'=>$target,'scope_valid'=>$scopeValid,'missing'=>$missing,'extra'=>$extra,'department_difference'=>$deptMissing!==[],'designation_difference'=>$designationDiff,'zone_difference'=>$zoneDiff,'notes'=>$notes];
  }
  // Cross-row flag: the same officer has multiple source responsibilities. Do not infer removals.
  $byOfficer=[];foreach($result as $i=>$r)if($r['officer_id'])$byOfficer[$r['officer_id']][]=$i;
@@ -256,22 +256,66 @@ function igc_summary(array $rows):array{
  }
  $s['active_ids']=count($ids);return $s;
 }
-function igc_uploaded_file(string $key,string $ext,int $cap):?string{
- $f=$_FILES[$key]??null;
- if(!$f)return null;
- if(!is_array($f)||!isset($f['error'])||!is_int($f['error']))throw new RuntimeException('Invalid upload.');
- if($f['error']===UPLOAD_ERR_NO_FILE)return null;
- if($f['error']!==UPLOAD_ERR_OK||!is_string($f['tmp_name']??null)||!is_string($f['name']??null)||!is_uploaded_file($f['tmp_name'])||!is_int($f['size']??null)||$f['size']<1||$f['size']>$cap||strtolower(pathinfo($f['name'],PATHINFO_EXTENSION))!==$ext)throw new RuntimeException('Invalid '.$ext.' upload or size exceeds limit.');
- return $f['tmp_name'];
+/** Detect by content, never filename. Reject ambiguous/unsupported formats. */
+function igc_detect_csv(array $matrix):array{
+ if($matrix&&igc_reference_header_matches(array_slice($matrix[0],0,6)))return igc_parse($matrix,'OFFICER RESPONSIBILITIES');
+ $matches=[];
+ foreach(['SI','AE/JE','BILL COLLECTORS'] as $tab){
+  try{$matches[$tab]=igc_parse($matrix,$tab);}catch(RuntimeException $e){}
+ }
+ if(count($matches)!==1)throw new RuntimeException(count($matches)>1?'Ambiguous CSV layout. Use the common responsibility template.':'Unsupported or empty CSV. Use the common responsibility template or an existing ICCC SI, AE/JE or Bill Collectors export.');
+ return reset($matches);
+}
+/** Normalize PHP multi-upload structure. Server limit applies even without JavaScript. */
+function igc_upload_entries(array $f):array{
+ foreach(['name','tmp_name','size','error'] as $key)if(!isset($f[$key])||!is_array($f[$key])||!array_is_list($f[$key]))throw new RuntimeException('Invalid batch upload.');
+ $n=count($f['name']);
+ if($n<1||$n>5)throw new RuntimeException('Select between one and five files.');
+ foreach(['tmp_name','size','error'] as $key)if(count($f[$key])!==$n)throw new RuntimeException('Invalid batch upload.');
+ $out=[];$bytes=0;
+ for($i=0;$i<$n;$i++){
+  if(!is_int($f['error'][$i])||!is_int($f['size'][$i])||!is_string($f['name'][$i])||!is_string($f['tmp_name'][$i]))throw new RuntimeException('Invalid file metadata.');
+  if($f['error'][$i]===UPLOAD_ERR_NO_FILE)continue;
+  $name=basename(str_replace('\\','/',$f['name'][$i]));
+  if($name===''||strlen($name)>255||!preg_match('//u',$name)||preg_match('/[\x00-\x1F\x7F]/',$name))throw new RuntimeException('Invalid filename.');
+  $ext=strtolower(pathinfo($name,PATHINFO_EXTENSION));$size=$f['size'][$i];
+  if($f['error'][$i]!==UPLOAD_ERR_OK)throw new RuntimeException($name.': upload failed; check PHP upload limits.');
+  if(!in_array($ext,['csv','xlsx'],true))throw new RuntimeException($name.': only CSV and XLSX are supported.');
+  if($size<1||$size>($ext==='csv'?1000000:8000000))throw new RuntimeException($name.': exceeds per-file size limit (CSV 1 MB, XLSX 8 MB).');
+  $bytes+=$size;if($bytes>16000000)throw new RuntimeException('Combined file size exceeds 16 MB.');
+  $out[]=['name'=>$name,'path'=>$f['tmp_name'][$i],'ext'=>$ext,'size'=>$size];
+ }
+ if(!$out)throw new RuntimeException('Select at least one CSV or Excel file.');
+ return $out;
+}
+/** Parse a complete batch before querying DB; no partial comparison on rejected files. */
+function igc_batch_rows(array $files):array{
+ if(!$files||count($files)>5)throw new RuntimeException('Select between one and five files.');
+ $rows=[];$hashes=[];
+ foreach($files as $f){
+  try{
+   $hash=hash_file('sha256',$f['path']);if($hash===false)throw new RuntimeException('Cannot read file.');
+   if(isset($hashes[$hash]))throw new RuntimeException('Duplicate file content already selected: '.$hashes[$hash].'.');
+   $hashes[$hash]=$f['name'];
+   if($f['ext']==='csv')$parsed=igc_detect_csv(igc_csv($f['path']));
+   elseif($f['ext']==='xlsx'){
+    $parsed=[];foreach(igc_workbook($f['path']) as $tab=>$matrix){
+     // A recognized blank header-only template sheet is optional when other tabs contain data.
+     $data=igc_template($tab);
+     $clean=static fn(array $r)=>array_values(array_filter(array_map(static fn($x)=>trim((string)$x),$r),static fn($x)=>$x!==''));
+     $nonblank=array_values(array_filter(array_map($clean,$matrix)));
+     if($nonblank===array_map($clean,$data))continue;
+     $parsed=array_merge($parsed,igc_parse($matrix,$tab));
+    }
+    if(!$parsed)throw new RuntimeException('Workbook contains no officer responsibility records.');
+   }else throw new RuntimeException('Unsupported file type.');
+   foreach($parsed as $row){$row['source_file']=$f['name'];$rows[]=$row;if(count($rows)>5000)throw new RuntimeException('Maximum 5,000 source rows per batch.');}
+  }catch(RuntimeException $e){throw new RuntimeException($f['name'].': '.$e->getMessage(),0,$e);}
+ }
+ return $rows;
 }
 function igc_from_uploads():array{
- $xlsx=igc_uploaded_file('igc_workbook','xlsx',8000000);
- $inputs=['OFFICER RESPONSIBILITIES'=>'igc_reference','SI'=>'igc_si','AE/JE'=>'igc_ae','BILL COLLECTORS'=>'igc_bc'];$csv=[];
- foreach($inputs as $tab=>$key){$file=igc_uploaded_file($key,'csv',1000000);if($file!==null)$csv[$tab]=$file;}
- if($xlsx&&$csv)throw new RuntimeException('Choose a workbook OR CSV files, not both.');
- if(isset($csv['OFFICER RESPONSIBILITIES'])&&count($csv)>1)throw new RuntimeException('Choose the common reference CSV OR the original responsibility tabs, not both.');
- $matrices=$xlsx?igc_workbook($xlsx):array_map('igc_csv',$csv);
- if(!$matrices)throw new RuntimeException('Select a workbook or at least one responsibility CSV.');
- $rows=[];foreach($matrices as $tab=>$matrix)$rows=array_merge($rows,igc_parse($matrix,$tab));
- return $rows;
+ $files=igc_upload_entries($_FILES['igc_files']??[]);
+ foreach($files as $f)if(!is_uploaded_file($f['path'])||filesize($f['path'])!==$f['size'])throw new RuntimeException($f['name'].': invalid uploaded file.');
+ return igc_batch_rows($files);
 }

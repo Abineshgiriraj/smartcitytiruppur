@@ -25,10 +25,33 @@ $rr=igc_parse($common,'OFFICER RESPONSIBILITIES');
 igc_test(count($rr)===1&&$rr[0]['zone']===1&&$rr[0]['name']==='A Person','New common template parser');
 $f=tempnam(sys_get_temp_dir(),'igc');
 try{$fp=fopen($f,'wb');foreach($common as $line)fputcsv($fp,$line,',','"','');fclose($fp);igc_test(igc_parse(igc_csv($f),'OFFICER RESPONSIBILITIES')===$rr,'Common CSV roundtrip');}finally{unlink($f);}
+igc_test(igc_detect_csv($common)===$rr,'Common CSV auto detection');
+$matrices=[
+ [['SANITARY INSPECTOR WARD DETAILS'],['S.No','Zone','SI Details','Ward','Contact Number'],['1','1','A Person','1,9','9999912345']],
+ [['AE/JE DETAILS'],['ZONE 1','A Person','AE/JE','9999912345','1,9','ENG-WORKS']],
+ [['BILL COLLECTOR NUMBER'],['S.NO','ZONE','NAME','WARD','PHONE NUMBER'],['1','ZONE 4 (SRI)','C Person','36.37','7777712345']],
+ $common
+];
+$files=[];
+try{
+ foreach($matrices as $i=>$matrix){
+  $f=tempnam(sys_get_temp_dir(),'igc-batch');$files[]=['path'=>$f,'name'=>'arbitrary-'.($i+1).'.csv','ext'=>'csv'];
+  $fp=fopen($f,'wb');foreach($matrix as $line)fputcsv($fp,$line,',','"','');fclose($fp);
+ }
+ $batch=igc_batch_rows($files);
+ igc_test(count($batch)===4&&array_column($batch,'tab')===['SI','AE/JE','BILL COLLECTORS','OFFICER RESPONSIBILITIES'],'Mixed CSV batch detected by contents');
+ igc_test($batch[0]['source_file']==='arbitrary-1.csv','Source provenance');
+ $bad=false;try{igc_batch_rows(array_merge($files,[$files[0]]));}catch(RuntimeException $e){$bad=str_contains($e->getMessage(),'Duplicate file content');}igc_test($bad,'Duplicate batch rejected');
+ $bad=false;try{igc_detect_csv([['unrelated','complaint','report'],['1','2','3']]);}catch(RuntimeException $e){$bad=true;}igc_test($bad,'Unsupported CSV rejected');
+}finally{foreach($files as $file)unlink($file['path']);}
+$meta=['name'=>array_fill(0,5,'a.csv'),'tmp_name'=>array_fill(0,5,'fixture'),'size'=>array_fill(0,5,10),'error'=>array_fill(0,5,UPLOAD_ERR_OK)];
+igc_test(count(igc_upload_entries($meta))===5,'Five files accepted');
+foreach($meta as &$column)$column[]=$column[0];unset($column);
+$bad=false;try{igc_upload_entries($meta);}catch(RuntimeException $e){$bad=true;}igc_test($bad,'Six files rejected');
 function e($s):string{return htmlspecialchars((string)$s,ENT_QUOTES,'UTF-8');}
 function csrf_field():string{return '<input type="hidden" name="csrf" value="fixture">';}
 $canEdit=true;$comparison=null;$comparisonSummary=[];ob_start();include __DIR__.'/../includes/iccc-configuration-comparison-view.php';$html=ob_get_clean();
-igc_test(str_contains($html,'Analyse &amp; Compare Configuration')&&str_contains($html,'name="igc_reference"')&&str_contains($html,'name="igc_si"'),'Initial page shows all upload fields before comparison');
+igc_test(str_contains($html,'Analyse &amp; Compare Configuration')&&str_contains($html,'name="igc_files[]"')&&str_contains($html,'multiple required')&&!str_contains($html,'name="igc_si"'),'Initial page shows a single multi-file input');
 $canEdit=false;ob_start();include __DIR__.'/../includes/iccc-configuration-comparison-view.php';igc_test(ob_get_clean()==='','Unauthorized view hidden');
 if(class_exists('ZipArchive')&&class_exists('DOMDocument')){
  $reference=igc_reference_xlsx();try{$wb=igc_workbook($reference);igc_test($wb['OFFICER RESPONSIBILITIES']===[igc_reference_headers()],'Default Excel headers identical to CSV');}finally{unlink($reference);}

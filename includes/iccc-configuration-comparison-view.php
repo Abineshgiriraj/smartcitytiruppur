@@ -20,20 +20,31 @@ $comparison=$comparison??null;
  </div>
  <form method="post" enctype="multipart/form-data" action="routing-configuration.php#igc-compare">
  <?=csrf_field()?><input type="hidden" name="source_type" value="compare_iccc">
- <div class="mb-3"><label class="form-label" for="igc_reference">Common officer responsibility CSV (new template)</label><input type="file" class="form-control" name="igc_reference" id="igc_reference" accept=".csv"></div>
- <h3 class="h6">OR existing ICCC Grievance CSV exports</h3>
- <div class="row g-3">
-  <?php foreach(['igc_si'=>['SI','si'],'igc_ae'=>['AE/JE','ae'],'igc_bc'=>['BILL COLLECTORS','bc']] as $key=>$opt):?>
-   <div class="col-md-4"><label class="form-label" for="<?=$key?>"><?=e($opt[0])?> CSV</label><input class="form-control" id="<?=$key?>" name="<?=$key?>" type="file" accept=".csv"><a class="small" href="?download=iccc-<?=$opt[1]?>">Download blank CSV format</a></div>
-  <?php endforeach;?>
+ <div class="border rounded p-3 mb-3 bg-light">
+  <label class="form-label fw-semibold" for="igc-files">Upload officer responsibility files</label>
+  <input class="form-control" id="igc-files" name="igc_files[]" type="file" accept=".csv,.xlsx" multiple required aria-describedby="igc-file-help">
+  <div class="small text-muted mt-2" id="igc-file-help">Select up to five CSV or Excel files together. Mix supported formats freely; CSV layout is detected from its contents, not its filename. Excel reads recognized responsibility tabs. CSV: 1 MB each; Excel: 8 MB each; total 16 MB (subject to PHP limits). Unsupported layouts are rejected for review. PDF import is not available yet.</div>
+  <div id="igc-file-list" class="small mt-2" aria-live="polite"></div>
  </div>
- <?php if(class_exists('ZipArchive')&&class_exists('DOMDocument')):?><div class="mt-3"><label for="igc_workbook" class="form-label">OR Excel workbook (.xlsx)</label><input class="form-control" type="file" id="igc_workbook" name="igc_workbook" accept=".xlsx"><p class="small text-muted mt-1">Reads the new Officer Responsibilities sheet or the existing SI, AE/JE and BILL COLLECTORS columns A:F. Other tabs are not compared. Max 8 MB, subject to PHP upload limits. If a full workbook is too large, export the individual tabs as CSV.</p></div><?php endif;?>
- <p class="small text-muted">Choose only one mode: common CSV, original CSV tabs, or Excel workbook.</p>
+ <script>
+ (function(){
+  const input=document.getElementById('igc-files'),info=document.getElementById('igc-file-list');
+  input.addEventListener('change',function(){
+   const files=Array.from(input.files||[]);
+   input.setCustomValidity(files.length>5?'Select at most five files.':'');
+   info.replaceChildren();
+   if(files.length){
+    const heading=document.createElement('strong');heading.textContent=files.length+' file(s) selected';info.appendChild(heading);
+    const ul=document.createElement('ul');ul.className='mb-0';files.forEach(f=>{const li=document.createElement('li');li.textContent=f.name;ul.appendChild(li);});info.appendChild(ul);
+   }
+  });
+ })();
+ </script>
  <button class="btn btn-primary mt-2" type="submit"><i class="bi bi-search"></i> Analyse &amp; Compare Configuration</button>
  </form>
  <p class="small text-muted mt-2 mb-0">Uploaded files are temporary. No officer or complaint records, draft rows or mappings are saved by this comparison.</p>
  <?php if($comparison!==null):?>
- <hr><h3 class="h5">Comparison results</h3>
+ <hr><h3 class="h5">Comparison results</h3><p class="small text-muted">Compared <?=count(array_unique(array_column($comparison,'source_file')))?> source file(s). Each row identifies its file, sheet format and original row number.</p>
  <div class="row g-2 mb-3">
  <?php foreach(['rows'=>'Source rows','active_ids'=>'Unique active phone candidates','ward_diff'=>'Valid-scope ward differences','identity_review'=>'Identity review rows','invalid_scope'=>'Unclear / invalid scope','department_diff'=>'Department text differences','designation_diff'=>'Designation review rows','zone_diff'=>'Zone differences'] as $key=>$label):?>
  <div class="col-6 col-md-3"><div class="border rounded p-2 h-100"><div class="small text-muted"><?=e($label)?></div><div class="h4 mb-0"><?=(int)$comparisonSummary[$key]?></div></div></div>
@@ -45,7 +56,7 @@ $comparison=$comparison??null;
  <?php foreach($comparison as $r):
  $flags=[];if($r['scope_valid']&&$r['officer_id']&&($r['missing']||$r['extra']))$flags[]='ward';if($r['zone_difference'])$flags[]='zone';if($r['department_difference'])$flags[]='department';if($r['designation_difference'])$flags[]='designation';if($r['status']!=='Phone and normalized name match')$flags[]='identity';if(!$r['scope_valid'])$flags[]='scope';?>
  <tr data-flags="<?=e(implode(' ',$flags))?>">
- <td><?=e($r['tab'])?><div class="small text-muted">Row <?=(int)$r['row']?></div></td>
+ <td><?=e($r['tab'])?><div class="small text-muted text-break"><?=e($r['source_file']??'')?></div><div class="small text-muted">Row <?=(int)$r['row']?></div></td>
  <td><strong><?=e($r['name']?:'Missing name')?></strong><div><?=e($r['role']?:'Not stated')?></div><div class="small text-muted"><?=e($r['status'])?></div><?php if($r['candidate_ids']):?><div class="small">Candidate IDs: <?=e(implode(', ',$r['candidate_ids']))?></div><?php endif;?></td>
  <td><?=e($r['current_name']?:'Not resolved')?><?php if($r['officer_id']):?> <small>#<?=(int)$r['officer_id']?></small><?php endif;?><div class="small"><?=e($r['designation'])?></div></td>
  <td>Zone: <?=e(implode(', ',$r['current_zones'])?:'—')?><div>Wards: <?=e(implode(', ',$r['current_wards'])?:'—')?></div></td>

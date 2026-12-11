@@ -40,6 +40,7 @@ if($download!==''){
  http_response_code(400);exit('Unsupported download.');
 }
 $error='';$comparison=null;$comparisonSummary=[];
+if(($_SERVER['REQUEST_METHOD']??'GET')==='POST'&&empty($_POST)&&empty($_FILES)&&(int)($_SERVER['CONTENT_LENGTH']??0)>0){http_response_code(413);exit('Upload exceeds PHP request size limit. Select fewer or smaller files.');}
 if(($_SERVER['REQUEST_METHOD']??'GET')==='POST'){
  require_permission('masters.manage');if(!$canEdit)role_feature_deny();verify_csrf();
  try{

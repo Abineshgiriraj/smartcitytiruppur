@@ -4,3 +4,6 @@ The parser supports inherited zone headings, ward lists, simple full-zone scope 
 
 ## Reference template and initial-render correction
 The comparison form previously returned early when comparison was null; initial rendering now works. Default Excel and CSV downloads share the human-readable headers Zone, Employee Name, Designation, Mobile No, Ward Nos, Department. XLSX uses Officer Responsibilities, CSV uses the common upload field. Existing three legacy exports are still accepted in their respective inputs. ID-based routing drafts remain available separately under Advanced, with distinct filenames. No activation or database schema change.
+
+## Unified batch upload
+The comparison now has one multiple-file field (1–5 CSV/XLSX files, 16 MB combined, 5,000 rows maximum). Supported CSV layouts are detected by content, not filename; recognized workbook tabs retain the previous parsing rules. Mixed formats accepted, identical file content rejected, invalid batch fails before DB comparison, source filenames displayed. PHP upload/post limits may be lower. Unsupported layouts/PDFs are not guessed. No persistent writes or activation. Existing comparison metrics unchanged except provenance and batch selection. Local regression and actual upload test required.
