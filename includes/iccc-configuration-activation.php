@@ -11,8 +11,14 @@ function igc_apply_local():bool{
   && in_array($_SERVER['REMOTE_ADDR']??'',['127.0.0.1','::1'],true);
 }
 function igc_apply_ready(PDO $pdo):bool{
- if(!handover_schema_ready($pdo))return false;
- return (int)$pdo->query("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='iccc_configuration_activations' AND ENGINE='InnoDB'")->fetchColumn()===1;
+ // Fail closed if legacy tables cannot participate in the same transaction.
+ $tables="'iccc_configuration_activations','officer_transfers','officer_transfer_complaints','department_allocations','complaints','complaint_assignments','complaint_status_history','complaint_escalations','officers','users','officer_department_map','officer_category_map','officer_ward_map','officer_stage_approvals'";
+ if((int)$pdo->query("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ($tables) AND ENGINE='InnoDB'")->fetchColumn()!==14)return false;
+ $keys=$pdo->query("SELECT INDEX_NAME,GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX SEPARATOR ',') cols FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='department_allocations' AND NON_UNIQUE=0 GROUP BY INDEX_NAME")->fetchAll(PDO::FETCH_COLUMN,1);
+ if(!in_array('department_id,category_id,zone_id,ward_id,stage_no',$keys,true))return false;
+ // Unreviewed triggers could have wider side effects than this transaction plan.
+ if((int)$pdo->query("SELECT COUNT(*) FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE() AND EVENT_OBJECT_TABLE IN ('iccc_configuration_activations','officer_transfers','officer_transfer_complaints','department_allocations','complaints','complaint_assignments','complaint_status_history')")->fetchColumn()!==0)return false;
+ return true;
 }
 function igc_slot_key(array $r):string{
  return implode(':',array_map('intval',[$r['department_id'],$r['category_id'],$r['zone_id'],$r['ward_id'],1]));
@@ -68,7 +74,8 @@ function igc_activation_plan(PDO $pdo,array $slots,bool $lock=false):array{
   $prior=handover_query($pdo,'SELECT id,officer_id,escalation_days,is_active FROM department_allocations WHERE department_id=? AND category_id=? AND zone_id=? AND ward_id=? AND stage_no=1'.($lock?' FOR UPDATE':''),[$d,$c,$z,$w]);
   if(count($prior)>1){$blocked[]=$key.': duplicate exact rules.';continue;}
   if($prior&&(int)$prior[0]['is_active']===1&&(int)$prior[0]['escalation_days']!==$days){$blocked[]=$key.': old exact SLA conflicts with approved policy.';continue;}
-  $rules[]=$r+['prior'=>$prior[0]??null,'days'=>$days,'required_role'=>$step['role_label']];
+  $rule=$r+['prior'=>$prior[0]??null,'days'=>$days,'required_role'=>$step['role_label']];
+  $hasTransfer=false;
   $cases=handover_query($pdo,"SELECT id,reference_no,status,is_deleted,assigned_officer_id,department_id,category_id,zone_id,ward_id,created_at,due_at FROM complaints WHERE department_id=? AND category_id=? AND zone_id=? AND ward_id=? AND is_deleted=0 AND status NOT IN ('Resolved','Closed','Rejected') ORDER BY id".($lock?' FOR UPDATE':''),[$d,$c,$z,$w]);
   foreach($cases as $case){
    $cid=(int)$case['id'];$stage=complaint_last_stage($pdo,$cid);
@@ -77,10 +84,11 @@ function igc_activation_plan(PDO $pdo,array $slots,bool $lock=false):array{
    try{
     $ctx=handover_current_context($pdo,$case);
     if($ctx['stage']!==1||$ctx['intake'])throw new RuntimeException('Intake or non-Level-1 case requires separate review.');
-    if((int)$case['assigned_officer_id']!==$o)$items[$cid]=['case'=>$case,'ctx'=>$ctx,'target'=>$o,'name'=>$person['officer_name']];
+    if((int)$case['assigned_officer_id']!==$o){$items[$cid]=['case'=>$case,'ctx'=>$ctx,'target'=>$o,'name'=>$person['officer_name']];$hasTransfer=true;}
    }catch(RuntimeException $e){$blocked[]=$case['reference_no'].': '.$e->getMessage();}
    if(count($items)>1000)throw new RuntimeException('Too many pending transfers; select fewer exact rules.');
   }
+  if($hasTransfer||!$prior||(int)$prior[0]['is_active']!==1||(int)$prior[0]['officer_id']!==$o)$rules[]=$rule;
  }
  ksort($items);ksort($higher);
  return ['rules'=>$rules,'items'=>array_values($items),'higher'=>array_values($higher),'blocked'=>$blocked];
@@ -102,6 +110,8 @@ function igc_activation_apply(PDO $pdo,array $slots,string $fingerprint,string $
   $up=$pdo->prepare('INSERT INTO department_allocations(department_id,category_id,zone_id,ward_id,stage_no,officer_id,escalation_days,is_active) VALUES(?,?,?,?,1,?,?,1) ON DUPLICATE KEY UPDATE officer_id=VALUES(officer_id),escalation_days=VALUES(escalation_days),is_active=1,updated_at=NOW()');
   foreach($plan['rules'] as $r){
    $up->execute([$r['department_id'],$r['category_id'],$r['zone_id'],$r['ward_id'],$r['new_officer_id'],$r['days']]);
+   $verify=handover_query($pdo,'SELECT officer_id,escalation_days,is_active FROM department_allocations WHERE department_id=? AND category_id=? AND zone_id=? AND ward_id=? AND stage_no=1',[$r['department_id'],$r['category_id'],$r['zone_id'],$r['ward_id']]);
+   if(count($verify)!==1||(int)$verify[0]['officer_id']!==(int)$r['new_officer_id']||(int)$verify[0]['escalation_days']!==(int)$r['days']||(int)$verify[0]['is_active']!==1)throw new RuntimeException('Exact rule write verification failed.');
    if(!officer_stage_authorized($pdo,(int)$r['category_id'],1,(int)$r['new_officer_id'],(int)$r['department_id'],(int)$r['ward_id']))throw new RuntimeException('Post-write routing authority failed.');
   }
   $transfers=[];
