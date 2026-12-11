@@ -4,10 +4,10 @@ declare(strict_types=1);
 /** Legacy report headings, not legacy hard-coded sample values. */
 function periodical_columns(): array {
     return [
-        'label'=>'Zone','opening'=>'Opening Balance','during'=>'During this week','pending'=>'Total Pending',
+        'label'=>'Zone','opening'=>'Opening Balance','during'=>'During Period','pending'=>'Total Pending',
         'accounts'=>'Accounts','sewage'=>'Engg-Sewage','streetlight'=>'Engg-Street Light',
         'water'=>'Engg-Water Supply','works'=>'Engg-Works','town'=>'Engg-Town Plan',
-        'health'=>'Public Health','revenue'=>'Revenue','egov'=>'eGovernance',
+        'health'=>'Public Health','revenue'=>'Revenue','egov'=>'eGovernance','other_departments'=>'Other Departments',
         'age0'=>'Below 30 days','age30'=>'30-60 days','age60'=>'60-90 days','age90'=>'Above 90 days',
     ];
 }
@@ -37,7 +37,7 @@ function periodical_data(array $raw,array $emptyZones=[]): array {
         $name=(string)($r['department_name']??'Unknown department');
         $key=periodical_department_key($name);
         if($key!==null)$rows[$id][$key]+=$n;
-        elseif($n>0)$other[$id][$name]=($other[$id][$name]??0)+$n;
+        else{$rows[$id]['other_departments']+=$n;if($n>0)$other[$id][$name]=($other[$id][$name]??0)+$n;}
     }
     uasort($rows,static function($a,$b){
         preg_match('/[0-9]+/',$a['label'],$am);preg_match('/[0-9]+/',$b['label'],$bm);
@@ -50,14 +50,14 @@ function periodical_data(array $raw,array $emptyZones=[]): array {
             $row['age0']+$row['age30']+$row['age60']+$row['age90']!==$expected)
             throw new RuntimeException('Periodical report counts do not reconcile.');
         $departmentSum=0;foreach(['accounts','sewage','streetlight','water','works','town','health','revenue','egov'] as $key)$departmentSum+=$row[$key];
-        if($departmentSum+array_sum($other[$id]??[])!==$expected)throw new RuntimeException('Periodical department counts do not reconcile.');
+        if($departmentSum+$row['other_departments']!==$expected || $row['other_departments']!==array_sum($other[$id]??[]))throw new RuntimeException('Periodical department counts do not reconcile.');
         foreach($zero as $key=>$unused)$total[$key]+=$row[$key];
         if(!empty($other[$id])){ksort($other[$id]);$parts=[];foreach($other[$id] as $name=>$n)$parts[]=$name.' ('.$n.')';$notes[]=$row['label'].': '.implode(', ',$parts);}
     }
     return ['rows'=>array_values($rows),'total'=>$total,'other'=>$notes];
 }
 function periodical_note(array $data): string {
-    $note='Current pending complaints only, registered on or before the selected end date. Opening Balance = currently pending complaints registered before the start date; During this week = currently pending complaints registered in the selected date range. This is not a historical opening-balance snapshot. Age is measured at report generation: 0-29, 30-59, 60-90, and 91+ calendar days (future registration dates treated as age 0).';
-    if($data['other'])$note.=' Pending complaints in departments outside the nine legacy columns are included in Total Pending and ageing: '.implode('; ',$data['other']).'.';
+    $note='Current pending complaints only, registered on or before the selected end date. Opening Balance = currently pending complaints registered before the start date; During Period = currently pending complaints registered in the selected date range. This is not a historical opening-balance snapshot. Age is measured at report generation: 0-29, 30-59, 60-90, and 91+ calendar days (future registration dates treated as age 0).';
+    if($data['other'])$note.=' Other Departments includes the following pending complaints (already included in Total Pending and ageing): '.implode('; ',$data['other']).'.';
     return $note;
 }

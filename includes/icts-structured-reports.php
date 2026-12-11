@@ -50,7 +50,7 @@ function icts_structured_query(string $type,string $where,string $displayStatus=
             COALESCE(NULLIF(TRIM(c.source),''),'Unknown') item_label,COUNT(*) received,
             SUM(CASE WHEN c.status IN ('Closed','Resolved') THEN 1 ELSE 0 END) resolved,
             SUM(CASE WHEN c.status='Rejected' THEN 1 ELSE 0 END) rejected,
-            SUM(CASE WHEN COALESCE(c.status,'') NOT IN ('Closed','Resolved','Rejected') AND $displayStatus='Registered' THEN 1 ELSE 0 END) new,
+            SUM(CASE WHEN COALESCE(c.status,'') NOT IN ('Closed','Resolved','Rejected') AND $displayStatus='Registered' THEN 1 ELSE 0 END) AS `new`,
             SUM(CASE WHEN COALESCE(c.status,'') NOT IN ('Closed','Resolved','Rejected') AND COALESCE($displayStatus,'')<>'Registered' THEN 1 ELSE 0 END) pending
             $from GROUP BY $zoneGroup,COALESCE(NULLIF(TRIM(c.source),''),'Unknown')",
         'ward'=>"SELECT c.ward_id group_id,COALESCE(w.ward_no,CONCAT('Unknown ward #',c.ward_id)) group_label,$dept,COUNT(*) received,
@@ -123,14 +123,16 @@ function icts_structured_zone_source_print_data(array $data): array {
     $groups=[];foreach($data['groups'] as $g)$groups[]=['label'=>$g['label'],'rows'=>array_values($g['items']),'total'=>$g['total']];
     return ['groups'=>$groups,'grand'=>$data['grand']];
 }
-function icts_structured_table(array $columns,array $rows,bool $compact=false): void {
+function icts_structured_table(array $columns,array $rows,bool $compact=false,bool $showSerial=false): void {
     $esc=static fn($v)=>htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
     echo '<div class="table-responsive"><table class="table table-hover table-bordered align-middle mb-0"><thead><tr>';
-    foreach($columns as $label)echo '<th>'.$esc($label).'</th>';echo '</tr></thead><tbody>';
+    if($showSerial)echo '<th>S.No</th>';
+    foreach($columns as $label)echo '<th>'.$esc($label).'</th>';echo '</tr></thead><tbody>';$serial=0;
     foreach($rows as $row){
         $kind=$row['_kind']??'data';
-        if($kind==='group'){if(!$compact)echo '<tr class="table-primary"><th colspan="'.count($columns).'">'.$esc($row['label']).'</th></tr>';continue;}
+        if($kind==='group'){if(!$compact)echo '<tr class="table-primary"><th colspan="'.(count($columns)+($showSerial?1:0)).'">'.$esc($row['label']).'</th></tr>';continue;}
         echo '<tr'.($kind==='data'?'':' class="table-info fw-bold"').'>';
+        if($showSerial)echo '<td>'.($kind==='data'?++$serial:'').'</td>';
         foreach($columns as $key=>$label){$v=$row[$key]??'';if($compact && $kind==='data' && $key==='label')$v=$row['_group'].' / '.$v;
             echo '<td'.($key==='label'?'':' class="text-end"').'>'.$esc($v).'</td>';}
         echo '</tr>';
