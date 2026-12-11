@@ -20,6 +20,15 @@ function igc_apply_ready(PDO $pdo):bool{
  if((int)$pdo->query("SELECT COUNT(*) FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE() AND EVENT_OBJECT_TABLE IN ('iccc_configuration_activations','officer_transfers','officer_transfer_complaints','department_allocations','complaints','complaint_assignments','complaint_status_history')")->fetchColumn()!==0)return false;
  return true;
 }
+function igc_max_rule_options():int{return 3000;}
+/** One JSON field avoids PHP max_input_vars silently dropping selected checkboxes. */
+function igc_decode_selection($raw):array{
+ if(!is_string($raw)||$raw===''||strlen($raw)>512000)throw new RuntimeException('Invalid or missing selection. Refresh and select rules again.');
+ try{$keys=json_decode($raw,true,8,JSON_THROW_ON_ERROR);}catch(JsonException $e){throw new RuntimeException('Invalid selection. Refresh and select rules again.');}
+ if(!is_array($keys)||!array_is_list($keys)||!$keys||count($keys)>igc_max_rule_options())throw new RuntimeException('Select 1–'.igc_max_rule_options().' exact rule options.');
+ foreach($keys as $k)if(!is_string($k)||$k===''||strlen($k)>128)throw new RuntimeException('Invalid rule selection.');
+ return $keys;
+}
 function igc_slot_key(array $r):string{
  return implode(':',array_map('intval',[$r['department_id'],$r['category_id'],$r['zone_id'],$r['ward_id'],1]));
 }
@@ -41,19 +50,19 @@ function igc_slot_options(PDO $pdo,array $scopes):array{
     $ws=$wards[$s['zone'].':'.$wn]??[];if(count($ws)!==1)continue;$w=$ws[0];
     $slot=$cat+['zone_id'=>(int)$w['zone_id'],'ward_id'=>(int)$w['id'],'zone_no'=>$w['zone_no'],'ward_no'=>$w['ward_no'],'new_officer_id'=>$oid,'name'=>$o['officer_name'],'designation'=>$o['designation'],'source_row'=>(int)$idx,'department_provisional'=>(bool)$s['department_inferred']];
     $key=igc_slot_key($slot).':'.$oid;$options[$key]=$slot;
-    if(count($options)>3000)throw new RuntimeException('Too many exact rule options. Compare smaller files.');
+    if(count($options)>igc_max_rule_options())throw new RuntimeException('Too many exact rule options. Compare smaller files.');
    }
   }
  }
  ksort($options);return $options;
 }
 function igc_select_slots(array $options,$keys):array{
- if(!is_array($keys)||!$keys||count($keys)>200)throw new RuntimeException('Select 1–200 exact rule options.');
+ if(!is_array($keys)||!array_is_list($keys)||!$keys||count($keys)>igc_max_rule_options())throw new RuntimeException('Select 1–'.igc_max_rule_options().' exact rule options.');
  $slots=[];$seen=[];
  foreach($keys as $key){
   if(!is_string($key)||!isset($options[$key]))throw new RuntimeException('Unknown or expired rule option.');
   $r=$options[$key];$k=igc_slot_key($r);
-  if(isset($seen[$k]))throw new RuntimeException('More than one officer selected for the same routing slot.');
+  if(isset($seen[$k]))throw new RuntimeException('Conflicting or repeated selection for '.$k.' ('.($r['category_name']??'category').' / '.($r['ward_no']??'ward').'). Select only one officer per exact rule. Nothing applied.');
   $seen[$k]=true;$slots[$k]=$r;
  }
  ksort($slots);return array_values($slots);

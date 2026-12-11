@@ -42,7 +42,7 @@ if($download!==''){
  http_response_code(400);exit('Unsupported download.');
 }
 $error='';$comparison=null;$comparisonSummary=[];$impact=null;$impactError='';
-$activationOptions=[];$activationPlan=null;$activationToken='';$activationRef='';$activationError='';
+$activationOptions=[];$activationPlan=null;$activationToken='';$activationRef='';$activationError='';$activationSelectedKeys=[];
 $canActivate=$canEdit&&$user['role']==='Super Admin'&&can_manage_all_complaints($user)&&can_access_permission($user,'complaints.view')&&can_access_permission($user,'complaints.update')&&role_feature_allowed($user,'complaints')&&role_feature_allowed($user,'detail')&&igc_apply_local();
 $activationReady=$canActivate&&igc_apply_ready($pdo);
 if(($_SERVER['REQUEST_METHOD']??'GET')==='POST'&&empty($_POST)&&empty($_FILES)&&(int)($_SERVER['CONTENT_LENGTH']??0)>0){http_response_code(413);exit('Upload exceeds PHP request size limit. Select fewer or smaller files.');}
@@ -60,7 +60,8 @@ if(($_SERVER['REQUEST_METHOD']??'GET')==='POST'){
     if(($_POST['verified']??'')!=='1')throw new RuntimeException('Confirm identity, category and official ward authority.');
     $activationRef=trim((string)($_POST['activation_reference']??''));
     if(mb_strlen($activationRef)<8||mb_strlen($activationRef)>255)throw new RuntimeException('Enter an order reference (8–255 characters).');
-    $slots=igc_select_slots($activationOptions,$_POST['slot_keys']??null);
+    $activationSelectedKeys=igc_decode_selection($_POST['slot_keys_json']??null);
+    $slots=igc_select_slots($activationOptions,$activationSelectedKeys);
     $pdo->exec('START TRANSACTION READ ONLY');
     try{$activationPlan=igc_activation_plan($pdo,$slots);}finally{$pdo->exec('ROLLBACK');}
     if(!$activationPlan['blocked']&&$activationPlan['rules']){

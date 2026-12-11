@@ -9,5 +9,14 @@ chk(igc_select_slots(['a'=>$a,'b'=>$b],['a'])===[$a],'Known selection');
 $bad=false;try{igc_select_slots(['a'=>$a,'b'=>$b],['a','b']);}catch(RuntimeException $e){$bad=true;}chk($bad,'Conflicting slot blocked');
 $bad=false;try{igc_select_slots(['a'=>$a],['unknown']);}catch(RuntimeException $e){$bad=true;}chk($bad,'Unknown slot blocked');
 chk(igc_activation_fingerprint(['x'=>1])!==igc_activation_fingerprint(['x'=>2]),'Stale plan fingerprint');
+$many=[];for($i=1;$i<=3000;$i++)$many['key-'.$i]=array_replace($a,['ward_id'=>$i]);
+$keys=array_keys($many);$decoded=igc_decode_selection(json_encode($keys,JSON_THROW_ON_ERROR));
+chk(count($decoded)===3000&&count(igc_select_slots($many,$decoded))===3000,'All 3000 options preserved through JSON selection');
+chk(count(igc_select_slots($many,array_slice($keys,0,201)))===201,'More than 200 rules accepted');
+foreach(['{}','[1]',json_encode(array_fill(0,3001,'x')),'not-json','[]'] as $invalid){
+ $bad=false;try{igc_decode_selection($invalid);}catch(RuntimeException $e){$bad=true;}chk($bad,'Invalid selection rejected');
+}
+$bad=false;try{igc_select_slots($many,array_merge($keys,['key-1']));}catch(RuntimeException $e){$bad=true;}chk($bad,'Over-limit selection rejected');
+$bad=false;try{igc_select_slots($many,['key-1','key-1']);}catch(RuntimeException $e){$bad=true;}chk($bad,'Repeated slot rejected');
 chk(!igc_apply_local(),'CLI cannot activate');
 echo "PASS: activation selection and scope guards. Database integration and concurrency tests required.\n";
