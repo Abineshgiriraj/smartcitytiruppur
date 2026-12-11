@@ -19,6 +19,7 @@ function administration_links(string $section): array {
         ['masters.php?section=zones','master-data','Zones','Manage municipal zones.'],
         ['masters.php?section=wards','master-data','Wards','Manage wards within zones.'],
         ['masters.php?section=streets','master-data','Street records','Review the street master; public locality search uses separate legacy data.'],
+        ['routing-configuration.php','routing-config-drafts','Officer & Escalation Configuration','Prepare future routing changes without altering complaints.'],
         ['masters.php?section=allocations','allocation-rules','Routing rules','Review exact officer rules.'],
         ['pdf-policy-review.php','pdf-review','Escalation policies','Review official roles and response periods.'],
         ['officer-approvals.php','stage-approvals','Officer approvals','Record official authorization.'],

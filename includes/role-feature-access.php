@@ -48,6 +48,7 @@ function role_feature_catalog(): array
     $add('Administration','Officer Management','officer-mapping','Officer mapping','masters.php?section=mappings','masters.view',$admin);
     $add('Administration','Officer Management','mapping-details','Mapping details','user-mapping-details.php','masters.view',$admin);
     $add('Administration','Master & Settings','master-data','Master data','masters.php','masters.view',$admin);
+    $add('Administration','Master & Settings','routing-config-drafts','Officer & Escalation Configuration','routing-configuration.php','masters.view',$admin);
     $add('Administration','Master & Settings','allocation-rules','Allocation rules','masters.php?section=allocations','masters.view',$admin);
     $add('Administration','Master & Settings','pdf-review','PDF policy review','pdf-policy-review.php','masters.view',$admin);
     $add('Administration','Master & Settings','stage-approvals','Stage approvals','officer-approvals.php','masters.view',$admin);

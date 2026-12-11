@@ -98,6 +98,7 @@ function employee_navigation(array $user): array
     ]);
     $add('Administration','settings','Master & Settings','bi-sliders',[
         ['masters.php','Departments & categories','masters.view',$admin],
+        ['routing-configuration.php','Officer & Escalation Configuration','masters.view',$admin],
         ['masters.php?section=allocations','Allocation rules','masters.view',$admin],
         ['pdf-policy-review.php','Escalation policies','masters.view',$admin],
         ['officer-approvals.php','Officer approvals','masters.view',$admin],
