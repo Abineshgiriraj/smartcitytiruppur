@@ -18,6 +18,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     verify_csrf();
 
     $action = $_POST['action'] ?? '';
+    $actionFeature=match($action){
+        'add_officer'=>'officer-master',
+        'map_officer'=>'officer-mapping',
+        'save_allocation','delete_allocation'=>'allocation-rules',
+        'toggle'=>($_POST['table']??'')==='department_allocations'?'allocation-rules':'master-data',
+        default=>'master-data',
+    };
+    if(!role_feature_allowed($user,$actionFeature))role_feature_deny();
     $pdo = db();
 
     try {
@@ -208,7 +216,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } elseif ($action === 'delete_allocation') {
             $id = (int)($_POST['id'] ?? 0);
             if ($id <= 0) throw new RuntimeException('Invalid allocation rule.');
-            throw new RuntimeException('Allocation rules are retained for history. Review the rule and deactivate it instead.');
+            throw new RuntimeException('Allocation rules are retained for history. Direct deletion is disabled; request an impact-reviewed routing change.');
         } elseif ($action === 'set_central_intake_officer') {
             $intakeId=(int)($_POST['intake_officer_id']??0);
             if($intakeId<=0)throw new RuntimeException('Enter a valid intake officer ID.');

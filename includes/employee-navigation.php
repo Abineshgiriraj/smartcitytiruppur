@@ -117,6 +117,10 @@ function employee_navigation(array $user): array
         unset($item);
     }
     unset($items);
+    foreach($groups as $group=>$items){
+        $groups[$group]=array_values(array_filter($items,static fn($item)=>!empty($item['links'])));
+        if(!$groups[$group])unset($groups[$group]);
+    }
     return $groups;
 }
 
