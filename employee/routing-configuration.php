@@ -5,6 +5,7 @@ require_once __DIR__.'/../includes/administration-workspace.php';
 require_once __DIR__.'/../includes/officer-authority.php';
 require_once __DIR__.'/../includes/routing-configuration-drafts.php';
 require_once __DIR__.'/../includes/iccc-configuration-comparison.php';
+require_once __DIR__.'/../includes/iccc-pending-impact.php';
 $user=require_roles(['Super Admin','Admin']);require_permission('masters.view');
 if(!role_feature_allowed($user,'routing-config-drafts'))role_feature_deny();
 header('Cache-Control: no-store');
@@ -39,13 +40,17 @@ if($download!==''){
  }
  http_response_code(400);exit('Unsupported download.');
 }
-$error='';$comparison=null;$comparisonSummary=[];
+$error='';$comparison=null;$comparisonSummary=[];$impact=null;$impactError='';
 if(($_SERVER['REQUEST_METHOD']??'GET')==='POST'&&empty($_POST)&&empty($_FILES)&&(int)($_SERVER['CONTENT_LENGTH']??0)>0){http_response_code(413);exit('Upload exceeds PHP request size limit. Select fewer or smaller files.');}
 if(($_SERVER['REQUEST_METHOD']??'GET')==='POST'){
  require_permission('masters.manage');if(!$canEdit)role_feature_deny();verify_csrf();
  try{
   if(($_POST['source_type']??'')==='compare_iccc'){
    $comparison=igc_compare($pdo,igc_from_uploads());$comparisonSummary=igc_summary($comparison);
+   if(can_manage_all_complaints($user)&&can_access_permission($user,'complaints.view')&&role_feature_allowed($user,'complaints')&&role_feature_allowed($user,'detail')){
+    try{$impact=igc_pending_impact($pdo,$comparison);}
+    catch(Throwable $impactException){log_message('ICCC impact preview failed: '.$impactException->getMessage());$impactError=$impactException instanceof PDOException?'Pending impact could not be calculated from the database.':$impactException->getMessage();}
+   }else $impactError='Citywide complaint-view permission is required for the pending impact preview.';
   }else{
   if(!$ready)throw new RuntimeException('Install the additive draft migration first.');
   $date=(string)($_POST['effective_date']??'');$reference=trim((string)($_POST['order_reference']??''));

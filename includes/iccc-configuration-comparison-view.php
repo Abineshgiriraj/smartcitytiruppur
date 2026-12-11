@@ -81,10 +81,11 @@ $comparison=$comparison??null;
  </div>
  <p class="small text-muted">Identity review includes active phone matches with name differences. Counts may overlap. Extra wards are not removal instructions. No category-level change is inferred from these sheets.</p>
  <div class="row g-2 mb-3"><div class="col-md-5"><label class="form-label" for="igc-filter">Filter results</label><select class="form-select" id="igc-filter"><option value="all">All rows</option><option value="ward">Ward differences</option><option value="zone">Zone differences</option><option value="department">Department differences</option><option value="designation">Designation differences</option><option value="identity">Identity review</option><option value="scope">Unclear or invalid scope</option></select></div><div class="col-md-7"><label class="form-label" for="igc-search">Search officer / source / ward</label><input type="search" class="form-control" id="igc-search" placeholder="Search comparison results"></div></div>
- <div class="table-responsive"><table class="table table-bordered align-middle" id="igc-table"><thead><tr><th>Source</th><th>Spreadsheet officer / identity</th><th>Current officer / designation</th><th>Current zone / wards</th><th>Uploaded zone / wards</th><th>Missing wards / other existing wards</th><th>Department / categories</th><th>Review notes</th></tr></thead><tbody>
- <?php foreach($comparison as $r):
+ <div class="table-responsive"><table class="table table-bordered align-middle" id="igc-table"><thead><tr><th>Review</th><th>Source</th><th>Spreadsheet officer / identity</th><th>Current officer / designation</th><th>Current zone / wards</th><th>Uploaded zone / wards</th><th>Missing wards / other existing wards</th><th>Department / categories</th><th>Review notes</th></tr></thead><tbody>
+ <?php foreach($comparison as $index=>$r):
  $flags=[];if($r['scope_valid']&&$r['officer_id']&&($r['missing']||$r['extra']))$flags[]='ward';if($r['zone_difference'])$flags[]='zone';if($r['department_difference'])$flags[]='department';if($r['designation_difference'])$flags[]='designation';if($r['status']!=='Phone and normalized name match')$flags[]='identity';if(!$r['scope_valid'])$flags[]='scope';?>
  <tr data-flags="<?=e(implode(' ',$flags))?>">
+ <td><?php if(isset($impact['scopes'][$index])):?><input class="form-check-input igc-impact-select" type="checkbox" value="<?=(int)$index?>" aria-label="Include <?=e($r['name'])?> in pending impact preview"><?php else:?><span class="small text-muted">—</span><?php endif;?></td>
  <td><?=e($r['tab'])?><div class="small text-muted text-break"><?=e($r['source_file']??'')?></div><div class="small text-muted">Row <?=(int)$r['row']?></div></td>
  <td><strong><?=e($r['name']?:'Missing name')?></strong><div><?=e($r['role']?:'Not stated')?></div><div class="small text-muted"><?=e($r['status'])?></div><?php if($r['candidate_ids']):?><div class="small">Candidate IDs: <?=e(implode(', ',$r['candidate_ids']))?></div><?php endif;?></td>
  <td><?=e($r['current_name']?:'Not resolved')?><?php if($r['officer_id']):?> <small>#<?=(int)$r['officer_id']?></small><?php endif;?><div class="small"><?=e($r['designation'])?></div></td>
@@ -97,7 +98,8 @@ $comparison=$comparison??null;
  <?php endforeach;?>
  </tbody></table></div>
  <p class="small text-muted" id="igc-visible" aria-live="polite"></p>
- <div class="alert alert-info mb-0">Comparison only — existing complaints modified: 0. Publishing new configuration remains disabled until version-aware routing is implemented and verified.</div>
+ <?php include __DIR__.'/iccc-pending-impact-view.php'; ?>
+ <div class="alert alert-info mb-0">Comparison and impact preview only — existing complaints modified: 0. Publishing and actual handover remain disabled until validation and safe activation are implemented.</div>
  <script>
  (function(){const filter=document.getElementById('igc-filter'),search=document.getElementById('igc-search'),rows=Array.from(document.querySelectorAll('#igc-table tbody tr')),status=document.getElementById('igc-visible');function refresh(){let n=0;const q=search.value.trim().toLowerCase();rows.forEach(r=>{const ok=(filter.value==='all'||r.dataset.flags.split(' ').includes(filter.value))&&(!q||r.textContent.toLowerCase().includes(q));r.hidden=!ok;if(ok)n++;});status.textContent=n+' of '+rows.length+' source rows shown';}filter.addEventListener('change',refresh);search.addEventListener('input',refresh);refresh();})();
  </script>
