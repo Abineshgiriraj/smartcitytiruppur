@@ -69,9 +69,10 @@ function employee_navigation(array $user): array
         ['escalation-audit.php','Configuration audit','masters.view',$admin],
     ]);
     $add('Complaint Management','allocation','Allocation & Review','bi-shuffle',[
-        ['routing-analysis.php','Routing & reassignment','masters.view',$admin],
-        ['allocation-inspector.php','Allocation inspector','masters.view',$admin],
-        ['officer-readiness.php','Mapping readiness','masters.view',$admin],
+        ['routing-analysis.php','Review complaints','masters.view',$admin],
+        ['allocation-inspector.php','Test allocation','masters.view',$admin],
+        ['officer-readiness.php','Escalation & mapping','masters.view',$admin],
+        ['routing-analysis.php?view=history','History & audit','masters.view',$admin],
     ]);
     $add('Complaint Management','feedback','Citizen Feedback','bi-chat-left-text',[['feedback.php','Feedback','feedback.view',[]]]);
     $add('Reports','reports','Reports & Analytics','bi-bar-chart-line',[
@@ -110,7 +111,7 @@ function employee_navigation(array $user): array
     foreach ($groups as &$items) {
         foreach ($items as &$item) {
             if ($item['key'] === 'allocation' && !can_access_permission($user,'complaints.view')) {
-                $item['links'] = array_values(array_filter($item['links'], static fn($link) => $link[0] !== 'routing-analysis.php'));
+                $item['links'] = array_values(array_filter($item['links'], static fn($link) => parse_url($link[0], PHP_URL_PATH) !== 'routing-analysis.php'));
             }
         }
         unset($item);

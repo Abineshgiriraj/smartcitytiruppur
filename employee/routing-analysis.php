@@ -10,7 +10,9 @@ require_permission('masters.view');
 require_permission('complaints.view');
 $canManageRouting = can_access_permission($user, 'masters.manage') && can_access_permission($user, 'complaints.update');
 
-$pageTitle = 'Complaint Routing Analysis & Reassignment';
+$pageTitle = 'Allocation & Review';
+require_once __DIR__ . '/../includes/allocation-workspace.php';
+$isHistory = ($_GET['view'] ?? '') === 'history';
 $activePage = 'routing-analysis';
 
 $pdo = db();
@@ -28,6 +30,8 @@ if ((int)$schemaCheck->fetchColumn() !== 2) {
 $departmentId = (int)($_GET['department_id'] ?? 0);
 $categoryId = (int)($_GET['category_id'] ?? 0);
 $wardId = (int)($_GET['ward_id'] ?? 0);
+$zoneId = max(0,(int)($_GET['zone_id']??0));
+$stageFilter = max(0,min(6,(int)($_GET['stage']??0)));
 $statusFilter = trim($_GET['status'] ?? '');
 $typeFilter = trim($_GET['type'] ?? 'all'); // 'all', 'unassigned', 'inactive_officer', 'active_assigned'
 $evidenceFilter = trim($_GET['evidence'] ?? '');
@@ -87,7 +91,7 @@ $missingAssignedOpen=(int)$pdo->query("SELECT COUNT(*) FROM complaints c LEFT JO
 $rejectedComplaints=(int)$pdo->query("SELECT COUNT(*) FROM complaints WHERE is_deleted=0 AND status='Rejected'")->fetchColumn();
 $plansProposedCount = (int)$pdo->query("SELECT COUNT(*) FROM complaint_reassignment_plans p JOIN complaints c ON c.id=p.complaint_id WHERE p.plan_status='proposed' AND c.is_deleted=0 AND c.status NOT IN ('Closed','Resolved','Rejected')")->fetchColumn();
 $approvedCount=(int)$pdo->query("SELECT COUNT(*) FROM complaint_reassignment_plans WHERE plan_status='approved'")->fetchColumn();
-$appliedWithEvidence=(int)$pdo->query("SELECT COUNT(*) FROM complaint_reassignment_plans p WHERE p.plan_status='applied' AND p.applied_at IS NOT NULL AND p.applied_by IS NOT NULL AND EXISTS (SELECT 1 FROM complaint_assignments a WHERE a.complaint_id=p.complaint_id AND a.officer_id=p.proposed_officer_id AND a.assigned_by=p.applied_by AND a.assigned_at=p.applied_at)")->fetchColumn();
+$appliedWithEvidence=$isHistory?(int)$pdo->query("SELECT COUNT(*) FROM complaint_reassignment_plans p WHERE p.plan_status='applied' AND p.applied_at IS NOT NULL AND p.applied_by IS NOT NULL AND EXISTS (SELECT 1 FROM complaint_assignments a WHERE a.complaint_id=p.complaint_id AND a.officer_id=p.proposed_officer_id AND a.assigned_by=p.applied_by AND a.assigned_at=p.applied_at)")->fetchColumn():0;
 $plansAppliedCount = (int)$pdo->query("SELECT COUNT(*) FROM complaint_reassignment_plans WHERE plan_status = 'applied'")->fetchColumn();
 $calculatedRoutesCount = (int)$pdo->query("SELECT COUNT(*) FROM complaint_calculated_routing")->fetchColumn();
 
@@ -95,6 +99,8 @@ $calculatedRoutesCount = (int)$pdo->query("SELECT COUNT(*) FROM complaint_calcul
 $departments = $pdo->query("SELECT id, department_name FROM departments WHERE is_active = 1 ORDER BY department_name")->fetchAll(PDO::FETCH_ASSOC);
 $wards = $pdo->query("SELECT id, ward_no FROM wards WHERE is_active = 1 ORDER BY ward_no ASC")->fetchAll(PDO::FETCH_ASSOC);
 
+$zones = $pdo->query('SELECT id,zone_no FROM zones WHERE is_active=1 ORDER BY zone_no')->fetchAll(PDO::FETCH_ASSOC);
+$categories = $pdo->query('SELECT id,category_name,department_id FROM complaint_categories WHERE is_active=1 ORDER BY category_name,id')->fetchAll(PDO::FETCH_ASSOC);
 // Build search query for complaint plans / open complaints
 $where = ["c.is_deleted = 0"];
 $params = [];
@@ -120,9 +126,15 @@ if ($wardId > 0) {
     $where[] = "c.ward_id = ?";
     $params[] = $wardId;
 }
+if ($zoneId>0) { $where[]='c.zone_id=?';$params[]=$zoneId; }
+if ($stageFilter>0) {
+    $where[]='COALESCE((SELECT ce.level_no FROM complaint_escalations ce WHERE ce.complaint_id=c.id ORDER BY ce.escalated_at DESC,ce.id DESC LIMIT 1),1)=?';
+    $params[]=$stageFilter;
+}
 if ($search !== '') {
-    $where[] = "(c.reference_no LIKE ? OR c.citizen_name LIKE ? OR c.location_address LIKE ?)";
+    $where[] = "(c.reference_no LIKE ? OR c.citizen_name LIKE ? OR c.location_address LIKE ? OR EXISTS(SELECT 1 FROM officers so WHERE so.id=c.assigned_officer_id AND so.officer_name LIKE ?))";
     $like = "%$search%";
+    $params[] = $like;
     $params[] = $like;
     $params[] = $like;
     $params[] = $like;
@@ -134,6 +146,10 @@ if ($typeFilter === 'unassigned') {
     $where[] = "EXISTS (SELECT 1 FROM officers o WHERE o.id = c.assigned_officer_id AND o.is_active = 0)";
 } elseif ($typeFilter === 'missing_officer') {
     $where[]="c.assigned_officer_id>0 AND NOT EXISTS (SELECT 1 FROM officers mo WHERE mo.id=c.assigned_officer_id)";
+} elseif ($typeFilter === 'overdue') {
+    $where[]="c.status NOT IN ('Closed','Resolved','Rejected') AND c.due_at<NOW()";
+} elseif ($typeFilter === 'assignment_problem') {
+    $where[]="(c.assigned_officer_id IS NULL OR c.assigned_officer_id=0 OR NOT EXISTS(SELECT 1 FROM officers ao WHERE ao.id=c.assigned_officer_id AND ao.is_active=1))";
 } elseif ($typeFilter === 'active_assigned') {
     $where[] = "EXISTS (SELECT 1 FROM officers o WHERE o.id = c.assigned_officer_id AND o.is_active = 1)";
 }
@@ -172,149 +188,66 @@ $listSql = "
     LEFT JOIN complaint_reassignment_plans crp ON crp.complaint_id = c.id
     LEFT JOIN officers prop_o ON prop_o.id = crp.proposed_officer_id
     WHERE $whereSql
-    ORDER BY c.created_at ASC, c.id ASC
+    ORDER BY CASE WHEN curr_o.id IS NULL OR curr_o.is_active=0 THEN 0 WHEN c.due_at<NOW() THEN 1 ELSE 2 END,c.created_at ASC,c.id ASC
     LIMIT $perPage OFFSET $offset
 ";
 $listStmt = $pdo->prepare($listSql);
 $listStmt->execute($params);
-$complaintsList = $listStmt->fetchAll(PDO::FETCH_ASSOC);
+$complaintsList = $isHistory?[]:$listStmt->fetchAll(PDO::FETCH_ASSOC);
+$pageAssessments=[];$pageCounts=['retain'=>0,'candidate'=>0,'review'=>0,'no_candidate'=>0,'terminal'=>0];
+if (!$isHistory) foreach($complaintsList as $row) {
+    $a=$engine->assessComplaint($row);$pageAssessments[(int)$row['id']]=$a;
+    $pageCounts[$a['state']]=($pageCounts[$a['state']]??0)+1;
+}
+$overdueOpen=(int)$pdo->query("SELECT COUNT(*) FROM complaints WHERE is_deleted=0 AND status NOT IN ('Closed','Resolved','Rejected') AND due_at<NOW()")->fetchColumn();
 
 include __DIR__ . '/../includes/employee-header.php';
 ?>
 
-<div class="container-fluid px-4 py-4">
-    <!-- Header banner -->
-    <div class="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-2">
-        <div>
-            <h1 class="h3 fw-bold text-dark mb-1">
-                <i class="bi bi-diagram-3-fill text-primary me-2"></i>Complaint Routing Analysis & Reassignment
-            </h1>
-            <p class="text-muted mb-0">Review assignment eligibility by actual escalation stage. Proposals and theoretical timelines do not change complaint assignments.</p>
-        </div>
-        <?php if ($canManageRouting): ?>
-        <div class="d-flex gap-2">
-            <form method="post" class="d-inline">
-                <?php echo csrf_field(); ?>
-                <input type="hidden" name="action" value="generate_proposals">
-                <input type="hidden" name="proposal_after" value="<?= (int)($_SESSION['routing_proposal_after']??0) ?>">
-                <button type="submit" class="btn btn-outline-primary" onclick="return confirm('Review the next 100 open complaints? No actual assignments will change.');">
-                    <i class="bi bi-magic me-1"></i> Review Next 100 Open Complaints
-                </button>
-            </form>
-            <form method="post" class="d-inline">
-                <?php echo csrf_field(); ?>
-                <input type="hidden" name="action" value="reconstruct_history_batch">
-                <input type="hidden" name="reconstruct_after" value="<?= (int)($_SESSION['routing_reconstruct_after']??0) ?>">
-                <button type="submit" class="btn btn-primary" onclick="return confirm('Run theoretical routing reconstruction batch?');">
-                    <i class="bi bi-arrow-repeat me-1"></i> Calculate Next 100 Historical Records
-                </button>
-            </form>
-        </div>
-        <?php endif; ?>
+<div class="container-fluid px-2 px-lg-3 py-3">
+    <?php allocation_workspace_nav($user,$isHistory?'history':'review'); ?>
+    <?php if ($flashMessage): ?><div class="alert alert-<?= e($flashType) ?>" role="status"><?= e($flashMessage) ?></div><?php endif; ?>
+    <?php if ($isHistory): ?>
+      <h2 class="h5 fw-bold">Assignment history &amp; audit</h2>
+      <p class="text-muted">Historical records are separate from current recommendations. These counts do not measure routing accuracy.</p>
+      <div class="row g-3 mb-3">
+        <?php foreach ([
+          ['Plans marked applied',$plansAppliedCount,'Stored historical status'],
+          ['Matching assignment evidence',$appliedWithEvidence,'Officer, actor and timestamp match'],
+          ['Records needing evidence review',$plansAppliedCount-$appliedWithEvidence,'Not proof of an incorrect assignment'],
+          ['Calculated stage records',$calculatedRoutesCount,'Theoretical deadlines, including legacy data'],
+          ['Stored approved plans',$approvedCount,'Not authorization to run a legacy bulk update'],
+          ['Open stored proposals',$plansProposedCount,'May be outdated; recheck current eligibility'],
+        ] as [$label,$value,$note]): ?>
+        <div class="col-6 col-xl-4"><div class="aw-kpi"><span><?=e($label)?></span><strong><?=number_format($value)?></strong><small class="text-muted"><?=e($note)?></small></div></div>
+        <?php endforeach; ?>
+      </div>
+      <div class="card p-3 mb-3"><h3 class="h6 fw-bold">History tools</h3>
+      <p class="small text-muted">These tools save theoretical stage rows or proposal snapshots only. They never update actual complaint assignments. Existing history is preserved.</p>
+      <?php if ($canManageRouting): ?>
+      <div class="d-flex flex-wrap gap-2">
+        <form method="post"><?=csrf_field()?><input type="hidden" name="action" value="generate_proposals"><input type="hidden" name="proposal_after" value="<?=(int)($_SESSION['routing_proposal_after']??0)?>"><button class="btn btn-outline-primary" onclick="return confirm('Review the next 100 open complaints and save proposal snapshots only?');">Review next 100 open complaints</button></form>
+        <form method="post"><?=csrf_field()?><input type="hidden" name="action" value="reconstruct_history_batch"><input type="hidden" name="reconstruct_after" value="<?=(int)($_SESSION['routing_reconstruct_after']??0)?>"><button class="btn btn-outline-primary" onclick="return confirm('Calculate theoretical deadlines for the next 100 records?');">Calculate next 100 historical records</button></form>
+      </div>
+      <p class="small text-muted mt-2 mb-0">Batch progress: open review after ID <?=(int)($_SESSION['routing_proposal_after']??0)?>; historical calculation after ID <?=(int)($_SESSION['routing_reconstruct_after']??0)?>.</p>
+      <?php endif; ?>
+      </div>
+      <div class="aw-help">To review actual assignments, open a complaint from Review complaints. Use the authorized Officer Transfer workflow to change an existing assignment. Legacy bulk execution remains disabled.</div>
+    <?php else: ?>
+    <h2 class="h5 fw-bold">Complaint assignment review</h2>
+    <p class="text-muted">Start with complaints that have missing or inactive officers, or are overdue. An active officer is not automatically a suitable officer.</p>
+    <div class="row g-3 mb-3">
+      <?php foreach ([
+        ['Open complaints',$openComplaints,'all','All unresolved complaints'],
+        ['Assigned to active officers',$activeAssignedOpen,'active_assigned','Eligibility checked per complaint'],
+        ['Assignment missing or inactive',$unassignedOpen+$inactiveAssignedOpen+$missingAssignedOpen,'assignment_problem','Check these assignments first'],
+        ['SLA overdue',$overdueOpen,'overdue','Resolution past the due date'],
+      ] as [$label,$value,$scope,$note]): ?>
+      <div class="col-6 col-xl-3"><a class="aw-kpi" aria-current="<?= $typeFilter===$scope?'true':'false' ?>" href="?<?=e(http_build_query(['type'=>$scope]))?>"><span><?=e($label)?></span><strong><?=number_format($value)?></strong><small class="text-muted"><?=e($note)?></small></a></div>
+      <?php endforeach; ?>
     </div>
-
-    <?php if ($flashMessage): ?>
-        <div class="alert alert-<?php echo e($flashType); ?> alert-dismissible fade show" role="alert">
-            <i class="bi bi-check-circle-fill me-2"></i><?php echo e($flashMessage); ?>
-            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
-        </div>
-    <?php endif; ?>
-
-    <!-- Summary KPI Cards -->
-    <div class="row g-3 mb-4">
-        <div class="col-xl-2 col-md-4 col-sm-6">
-            <div class="card border-0 shadow-sm h-100 p-3 bg-white">
-                <div class="d-flex align-items-center justify-content-between">
-                    <div>
-                        <div class="small text-muted fw-semibold">TOTAL COMPLAINTS</div>
-                        <div class="fs-4 fw-bold text-dark"><?php echo number_format($totalComplaints); ?></div>
-                    </div>
-                    <div class="bg-light-primary p-3 rounded-circle text-primary"><i class="bi bi-collection fs-4"></i></div>
-                </div>
-                <div class="small text-muted mt-2">100% database complaints</div>
-            </div>
-        </div>
-
-        <div class="col-xl-2 col-md-4 col-sm-6">
-            <div class="card border-0 shadow-sm h-100 p-3 bg-white">
-                <div class="d-flex align-items-center justify-content-between">
-                    <div>
-                        <div class="small text-muted fw-semibold">CLOSED / RESOLVED</div>
-                        <div class="fs-4 fw-bold text-success"><?php echo number_format($closedComplaints); ?></div>
-                    </div>
-                    <div class="bg-light-success p-3 rounded-circle text-success"><i class="bi bi-check-all fs-4"></i></div>
-                </div>
-                <div class="small text-muted mt-2">Historical preserved</div>
-            </div>
-        </div>
-
-        <div class="col-xl-2 col-md-4 col-sm-6">
-            <div class="card border-0 shadow-sm h-100 p-3 bg-white">
-                <div class="d-flex align-items-center justify-content-between">
-                    <div>
-                        <div class="small text-muted fw-semibold">OPEN / PENDING</div>
-                        <div class="fs-4 fw-bold text-warning"><?php echo number_format($openComplaints); ?></div>
-                    </div>
-                    <div class="bg-light-warning p-3 rounded-circle text-warning"><i class="bi bi-hourglass-split fs-4"></i></div>
-                </div>
-                <div class="small text-muted mt-2">Actionable backlog</div>
-            </div>
-        </div>
-
-        <div class="col-xl-2 col-md-4 col-sm-6">
-            <div class="card border-0 shadow-sm h-100 p-3 bg-white">
-                <div class="d-flex align-items-center justify-content-between">
-                    <div>
-                        <div class="small text-muted fw-semibold">UNASSIGNED OPEN</div>
-                        <div class="fs-4 fw-bold text-danger"><?php echo number_format($unassignedOpen); ?></div>
-                    </div>
-                    <div class="bg-light-danger p-3 rounded-circle text-danger"><i class="bi bi-person-x fs-4"></i></div>
-                </div>
-                <div class="small text-muted mt-2">Needs allocation</div>
-            </div>
-        </div>
-
-        <div class="col-xl-2 col-md-4 col-sm-6">
-            <div class="card border-0 shadow-sm h-100 p-3 bg-white">
-                <div class="d-flex align-items-center justify-content-between">
-                    <div>
-                        <div class="small text-muted fw-semibold">INACTIVE OFFICER OPEN</div>
-                        <div class="fs-4 fw-bold text-danger"><?php echo number_format($inactiveAssignedOpen); ?></div>
-                    </div>
-                    <div class="bg-light-danger p-3 rounded-circle text-danger"><i class="bi bi-shield-slash fs-4"></i></div>
-                </div>
-                <div class="small text-muted mt-2">Needs active replacement</div>
-            </div>
-        </div>
-
-        <div class="col-xl-2 col-md-4 col-sm-6">
-            <div class="card border-0 shadow-sm h-100 p-3 bg-white">
-                <div class="d-flex align-items-center justify-content-between">
-                    <div>
-                        <div class="small text-muted fw-semibold">PROPOSED PLANS</div>
-                        <div class="fs-4 fw-bold text-info"><?php echo number_format($plansProposedCount); ?></div>
-                    </div>
-                    <div class="bg-light-info p-3 rounded-circle text-info"><i class="bi bi-clipboard-check fs-4"></i></div>
-                </div>
-                <div class="small text-muted mt-2">Open proposed records only; eligibility rechecked below</div>
-            </div>
-        </div>
-    </div>
-
-    <div class="alert alert-info">
-        <strong>Global routing review:</strong> <?= number_format($activeAssignedOpen) ?> active officer records (not necessarily eligible);
-        <?= number_format($missingAssignedOpen) ?> missing officer records;
-        <?= number_format($rejectedComplaints) ?> rejected complaints.
-        <br><strong>Stored plan history:</strong> <?= number_format($plansAppliedCount) ?> marked applied;
-        <?= number_format($appliedWithEvidence) ?> have a matching assignment event by officer, actor and time;
-        <?= number_format($plansAppliedCount-$appliedWithEvidence) ?> lack that exact evidence (not proof of an incorrect assignment).
-        <?= number_format($approvedCount) ?> marked approved.
-        <?= number_format($calculatedRoutesCount) ?> theoretical stage rows, including legacy records.
-        <br>Existing plan history is preserved. Use Officer Transfer for eligible existing assignments and the verified allocation workflow for unassigned complaints. Legacy bulk execution is disabled.
-        <br>Batch progress: open review after ID <?= (int)($_SESSION['routing_proposal_after']??0) ?>;
-        historical calculation after ID <?= (int)($_SESSION['routing_reconstruct_after']??0) ?>.
-        Dashboard totals are global; the table count reflects filters.
-    </div>
+    <div class="aw-help mb-3"><strong>How to use:</strong> Filter complaints, read the assignment review and open a complaint for details. If an assignment needs changing, use the authorized transfer or allocation workflow. No complaint is changed by this page's review.</div>
+    <div class="small text-muted mb-3">Global totals: <?=number_format($totalComplaints)?> complaints · <?=number_format($closedComplaints)?> closed/resolved · <?=number_format($rejectedComplaints)?> rejected. Assignment problems: <?=number_format($unassignedOpen)?> unassigned, <?=number_format($inactiveAssignedOpen)?> inactive, <?=number_format($missingAssignedOpen)?> missing officer records.</div>
     <!-- Filters -->
     <div class="card border-0 shadow-sm mb-4">
         <div class="card-body p-3">
@@ -322,6 +255,8 @@ include __DIR__ . '/../includes/employee-header.php';
                 <div class="col-md-2">
                     <label class="form-label small fw-semibold">View Scope</label>
                     <select name="type" class="form-select form-select-sm">
+                        <option value="assignment_problem" <?= $typeFilter==='assignment_problem'?'selected':'' ?>>Missing or inactive assignment</option>
+                        <option value="overdue" <?= $typeFilter==='overdue'?'selected':'' ?>>SLA overdue</option>
                         <option value="all" <?php echo $typeFilter === 'all' ? 'selected' : ''; ?>>All Open Complaints</option>
                         <option value="unassigned" <?php echo $typeFilter === 'unassigned' ? 'selected' : ''; ?>>Unassigned Only</option>
                         <option value="inactive_officer" <?php echo $typeFilter === 'inactive_officer' ? 'selected' : ''; ?>>Inactive Officers Only</option>
@@ -347,8 +282,11 @@ include __DIR__ . '/../includes/employee-header.php';
                         <?php endforeach; ?>
                     </select>
                 </div>
+                <div class="col-md-2"><label class="form-label small fw-semibold">Zone</label><select class="form-select form-select-sm" name="zone_id"><option value="0">All zones</option><?php foreach($zones as $z): ?><option value="<?=(int)$z['id']?>" <?=$zoneId===(int)$z['id']?'selected':''?>><?=e($z['zone_no'])?></option><?php endforeach;?></select></div>
+                <div class="col-md-3"><label class="form-label small fw-semibold">Category</label><select class="form-select form-select-sm" name="category_id"><option value="0">All categories</option><?php foreach($categories as $cat): if($departmentId && (int)$cat['department_id']!==$departmentId && (int)$cat['id']!==$categoryId)continue; ?><option value="<?=(int)$cat['id']?>" <?=$categoryId===(int)$cat['id']?'selected':''?>><?=e($cat['category_name'])?></option><?php endforeach;?></select></div>
+                <div class="col-md-2"><label class="form-label small fw-semibold">Last recorded level</label><select class="form-select form-select-sm" name="stage"><option value="0">All levels</option><?php for($level=1;$level<=6;$level++):?><option value="<?=$level?>" <?=$stageFilter===$level?'selected':''?>>Level <?=$level?></option><?php endfor;?></select></div>
                 <div class="col-md-3">
-                    <label class="form-label small fw-semibold">Search Reference / Citizen</label>
+                    <label class="form-label small fw-semibold">Search complaint / citizen / officer</label>
                     <input type="text" name="q" class="form-control form-control-sm" placeholder="e.g. 46685 or Citizen Name" value="<?php echo e($search); ?>">
                 </div>
                 <div class="col-md-3 d-flex gap-2">
@@ -363,13 +301,14 @@ include __DIR__ . '/../includes/employee-header.php';
     <div class="card border-0 shadow-sm">
         <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
             <h5 class="card-title fw-bold mb-0 text-dark">
-                Complaints & Proposed Officer Allocations 
+                Complaint assignments 
                 <span class="badge bg-secondary ms-2"><?php echo number_format($totalMatching); ?> matching</span>
             </h5>
             <div class="small text-muted">Showing page <?php echo $page; ?> of <?php echo $totalPages; ?></div>
         </div>
+        <div class="px-3 py-2 bg-light small"><strong>On this page:</strong> <?=number_format($pageCounts['retain'])?> correctly assigned · <?=number_format($pageCounts['candidate']+$pageCounts['review']+$pageCounts['no_candidate'])?> need attention · <?=number_format($pageCounts['terminal'])?> no reassignment needed. These are page counts, not a full-database eligibility audit.</div>
         <div class="table-responsive">
-            <table class="table table-hover align-middle mb-0">
+            <table class="table table-hover aw-table mb-0">
                 <thead class="table-light">
                     <tr>
                         <th>Reference</th>
@@ -377,8 +316,7 @@ include __DIR__ . '/../includes/employee-header.php';
                         <th>Department & Category</th>
                         <th>Ward / Zone</th>
                         <th>Current Officer</th>
-                        <th>Proposed Officer (Dry Run)</th>
-                        <th>Source / Evidence</th>
+                        <th>Assignment review &amp; next step</th>
                         <th>Status</th>
                         <th>Action</th>
                     </tr>
@@ -386,10 +324,10 @@ include __DIR__ . '/../includes/employee-header.php';
                 <tbody>
                     <?php if (empty($complaintsList)): ?>
                         <tr>
-                            <td colspan="9" class="text-center py-4 text-muted">No complaints match the selected filter.</td>
+                            <td colspan="8" class="text-center py-4 text-muted">No complaints match the selected filter.</td>
                         </tr>
                     <?php else: ?>
-                        <?php foreach ($complaintsList as $row): $assessment=$engine->assessComplaint($row); ?>
+                        <?php foreach ($complaintsList as $row):  $assessment=$pageAssessments[(int)$row['id']]; [$reviewLabel,$reviewColor,$nextStep]=allocation_review_presentation($assessment['state']); ?>
                             <tr>
                                 <td>
                                     <span class="fw-bold text-primary"><?php echo e($row['reference_no']); ?></span>
@@ -399,6 +337,7 @@ include __DIR__ . '/../includes/employee-header.php';
                                     <div class="small text-dark"><?php echo date('d-m-Y', strtotime($row['created_at'])); ?></div>
                                     <div class="small text-muted"><?php echo date('H:i', strtotime($row['created_at'])); ?></div>
                                     <div class="small text-muted"><?= max(0,(int)floor((time()-strtotime($row['created_at']))/86400)) ?> days since registration</div>
+                                    <?php if (!empty($row['due_at']) && strtotime($row['due_at'])<time() && !in_array($row['status'],['Closed','Resolved','Rejected'],true)): ?><div class="small text-danger"><?= (int)floor((time()-strtotime($row['due_at']))/86400) ?> days overdue</div><?php endif; ?>
                                 </td>
                                 <td>
                                     <div class="fw-semibold text-dark"><?php echo e($row['department_name'] ?? 'N/A'); ?></div>
@@ -428,30 +367,24 @@ include __DIR__ . '/../includes/employee-header.php';
                                     <?php endif; ?>
                                 </td>
                                 <td>
-                                    <span class="badge text-bg-<?= $assessment['state']==='retain'?'success':($assessment['state']==='candidate'?'info':'secondary') ?>"><?= e(str_replace('_',' ',ucfirst($assessment['state']))) ?></span>
-                                    <div class="small">Stage <?= (int)$assessment['stage'] ?: '—' ?>: <?= e($assessment['reason']) ?></div>
-                                    <?php if ($assessment['plan']): ?>
-                                        <div class="small fw-semibold">Current candidate #<?= (int)$assessment['plan']['proposed_officer_id'] ?></div>
+                                    <span class="badge text-bg-<?=e($reviewColor)?>"><?=e($reviewLabel)?></span>
+                                    <div class="small fw-semibold mt-1">Level <?= (int)$assessment['stage'] ?: 'not verified' ?></div>
+                                    <div class="small"><?=e($nextStep)?></div>
+                                    <?php if($assessment['plan']): $oq=$pdo->prepare('SELECT officer_name FROM officers WHERE id=?');$oq->execute([(int)$assessment['plan']['proposed_officer_id']]); ?>
+                                      <div class="small fw-semibold mt-1">Suggested: <?=e($oq->fetchColumn()?:'Officer #'.$assessment['plan']['proposed_officer_id'])?></div>
                                     <?php endif; ?>
-                                    <?php if ($row['proposed_officer_id']): ?>
-                                        <div class="small text-muted">Stored plan: <?= e($row['proposed_officer_name'] ?: 'Officer #'.$row['proposed_officer_id']) ?> (<?= e($row['plan_status']) ?>).
-                                        <?php if (!$assessment['plan'] || (int)$assessment['plan']['proposed_officer_id']!==(int)$row['proposed_officer_id']): ?> Not a current recommendation.<?php endif; ?></div>
-                                    <?php endif; ?>
+                                    <details class="aw-technical"><summary>Why? / Technical details</summary>
+                                      <div><?=e($assessment['reason'])?></div>
+                                      <?php if ($row['proposed_officer_id']): ?><div>Stored plan: <?=e($row['proposed_officer_name']?:'Officer #'.$row['proposed_officer_id'])?> (<?=e($row['plan_status'])?>). Historical record, not a current recommendation.</div><?php endif; ?>
+                                      <?php if ($row['evidence_source']): ?><div><?=e($row['evidence_source'])?>: <?=e($row['reassignment_reason'])?></div><?php endif; ?>
+                                    </details>
                                 </td>
                                 <td>
-                                    <?php if (!empty($row['evidence_source'])): ?>
-                                        <span class="badge bg-info-subtle text-info fw-semibold"><?php echo e($row['evidence_source']); ?></span>
-                                        <div class="small text-muted" style="max-width: 250px;"><?php echo e($row['reassignment_reason']); ?></div>
-                                    <?php else: ?>
-                                        <span class="text-muted small">-</span>
-                                    <?php endif; ?>
-                                </td>
-                                <td>
-                                    <span class="badge bg-<?php echo status_badge_class($row['status']); ?>"><?php echo e(complaint_display_status($pdo,$row)); ?></span><div class="small text-muted">Stored: <?= e($row['status']) ?></div>
+                                    <span class="badge bg-<?php echo status_badge_class($row['status']); ?>"><?php echo e(complaint_display_status($pdo,$row)); ?></span>
                                 </td>
                                 <td>
                                     <a href="complaint-view.php?id=<?php echo $row['id']; ?>" class="btn btn-outline-primary btn-sm" target="_blank">
-                                        <i class="bi bi-eye"></i> View
+                                        <i class="bi bi-eye"></i> Open complaint
                                     </a>
                                 </td>
                             </tr>
@@ -478,6 +411,7 @@ include __DIR__ . '/../includes/employee-header.php';
             </div>
         <?php endif; ?>
     </div>
+    <?php endif; ?>
 </div>
 
 <?php include __DIR__ . '/../includes/employee-footer.php'; ?>

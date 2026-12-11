@@ -9,7 +9,8 @@ $user = require_roles(['Super Admin', 'Admin']);
 require_permission('masters.view');
 $canManage = can_access_permission($user, 'masters.manage');
 $pdo = db();
-$pageTitle = 'Officer Mapping Readiness Dashboard';
+$pageTitle = 'Escalation & Mapping';
+require_once __DIR__ . '/../includes/allocation-workspace.php';
 
 // Handle POST actions (Individual Authorize, Bulk Authorize, Revoke)
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -236,11 +237,8 @@ $categoriesQuery .= ' ORDER BY d.department_name, cc.category_name LIMIT 400';
 $categories = $pdo->query($categoriesQuery)->fetchAll(PDO::FETCH_ASSOC);
 
 // Build readiness query
-// To keep performance high, default to first department if none selected, or allow viewing specific category
-if ($filterDept === 0 && $filterCat === 0 && empty($_GET['view_all'])) {
-    // Default to Department 3 (Engineering - Street Light) to inspect complaint 576866's department directly!
-    $filterDept = 3;
-}
+// Start with an explicit department/category choice, not a hard-coded department.
+$hasSelection=$filterDept>0 || $filterCat>0 || !empty($_GET['view_all']);
 
 // Fetch stages for analysis
 $stageQuery = "SELECT s.category_id, s.stage_no, s.role_label, s.period_days,
@@ -252,6 +250,7 @@ $stageQuery = "SELECT s.category_id, s.stage_no, s.role_label, s.period_days,
                JOIN departments d ON d.id = cc.department_id
                WHERE 1=1";
 $stageParams = [];
+if (!$hasSelection) $stageQuery .= " AND 1=0";
 
 if ($filterDept > 0) {
     $stageQuery .= " AND cc.department_id = ?";
@@ -306,6 +305,7 @@ $approvedRows = 0;
 $readyUniqueRows = 0;
 $ambiguousRows = 0;
 $missingRows = 0;
+$draftRows = 0;
 
 foreach ($stageRows as $st) {
     $cId = (int)$st['category_id'];
@@ -320,29 +320,33 @@ foreach ($stageRows as $st) {
 
     // Find candidate officers matching role, department, and category
     $candidates = [];
+    $seenCandidates=[];
     foreach ($allOfficers as $o) {
         if ((int)$o['department_id'] !== $dId) continue;
-        if ($o['category_id'] !== null && (int)$o['category_id'] !== $cId) continue;
-        if (pdf_policy_role_matches($role, (string)$o['designation'])) {
-            $candidates[] = $o;
+        // The existing authorization handler requires both department and category maps.
+        if ((int)($o['category_id']??0)!==$cId || isset($seenCandidates[(int)$o['id']])) continue;
+        if (officer_stage_is_test_or_operator((int)$o['id'],(string)$o['officer_name'])) continue;
+        $forbidden=officer_stage_forbidden_title((string)$o['designation'],$sNo,(int)$o['id'],(string)$o['officer_name']);
+        if ($forbidden && $sNo>1 && strtoupper(trim($role))==='COMMR' && (int)$o['id']!==1) $forbidden=false;
+        if (!$forbidden && pdf_policy_role_matches($role,(string)$o['designation'])) {
+            $seenCandidates[(int)$o['id']]=true;$candidates[]=$o;
         }
     }
 
     // Determine status
-    if ($isApproved) {
+    if (!(int)$st['policy_approved']) {
+        $status='POLICY_DRAFT';$statusBadge='<span class="badge bg-secondary">Policy not approved</span>';$draftRows++;
+    } elseif ($isApproved) {
         $status = 'APPROVED';
-        $statusBadge = '<span class="badge bg-success"><i class="bi bi-check2-circle me-1"></i> Authorized</span>';
+        $statusBadge = '<span class="badge bg-success"><i class="bi bi-check2-circle me-1"></i> Approval recorded</span>';
         $approvedRows++;
-    } elseif (!(int)$st['policy_approved']) {
-        $status = 'POLICY_DRAFT';
-        $statusBadge = '<span class="badge bg-secondary"><i class="bi bi-clock me-1"></i> Policy Draft</span>';
     } elseif (count($candidates) === 1) {
         $status = 'READY_UNIQUE';
-        $statusBadge = '<span class="badge bg-primary"><i class="bi bi-person-check me-1"></i> Ready (Unique)</span>';
+        $statusBadge = '<span class="badge bg-primary"><i class="bi bi-person-check me-1"></i> One candidate</span>';
         $readyUniqueRows++;
     } elseif (count($candidates) > 1) {
         $status = 'AMBIGUOUS';
-        $statusBadge = '<span class="badge bg-warning text-dark"><i class="bi bi-people me-1"></i> Ambiguous (' . count($candidates) . ')</span>';
+        $statusBadge = '<span class="badge bg-warning text-dark"><i class="bi bi-people me-1"></i> Multiple candidates (' . count($candidates) . ')</span>';
         $ambiguousRows++;
     } else {
         $status = 'MISSING';
@@ -374,54 +378,28 @@ foreach ($stageRows as $st) {
 include __DIR__ . '/../includes/employee-header.php';
 ?>
 
-<div class="admin-heading mb-3">
-  <div>
-    <span class="admin-eyebrow">Officer Authority Governance</span>
-    <h1>Officer Mapping &amp; Escalation Readiness Dashboard</h1>
-    <p class="text-muted mb-0">Inspect candidate officers matching PDF required designations, ward scope, and authorized escalation stages.</p>
-  </div>
-  <div class="d-flex gap-2 align-items-center">
-    <a href="<?php echo e(url('employee/pdf-policy-review.php')); ?>" class="btn btn-outline-primary">
-      <i class="bi bi-file-earmark-check me-1"></i> PDF Policy Review
-    </a>
-    <a href="<?php echo e(url('employee/officer-approvals.php')); ?>" class="btn btn-outline-secondary">
-      <i class="bi bi-shield-check me-1"></i> Approvals Registry
-    </a>
-  </div>
+<?php allocation_workspace_nav($user,'mapping'); ?>
+<h2 class="h5 fw-bold">Manage escalation &amp; officer mapping</h2>
+<div class="aw-help mb-3"><strong>Three steps:</strong> 1. Choose the department and complaint category. 2. Review the official policy and the required role/time for each level. 3. Record officer authorization only using a genuine municipal approval. A candidate or recorded approval alone does not guarantee live routing eligibility.</div>
+<div class="d-flex flex-wrap gap-2 mb-3">
+<?php if(role_feature_allowed($user,'pdf-policy-review')): ?><a class="btn btn-outline-primary" href="<?=e(url('employee/pdf-policy-review.php'))?>">Review official escalation policy</a><?php endif;?>
+<a class="btn btn-outline-secondary" href="<?=e(url('employee/officer-approvals.php'))?>">View approval records</a>
+<a class="btn btn-outline-secondary" href="<?=e(url('employee/masters.php?section=mappings'))?>">Officer mappings</a>
 </div>
-
-<!-- Readiness Scorecards -->
-<div class="row g-3 mb-4">
-  <div class="col-md-3">
-    <div class="card p-3 shadow-sm border-0 border-start border-4 border-success">
-      <small class="text-muted text-uppercase fw-semibold">Authorized Stages</small>
-      <h3 class="mb-0 fw-bold text-success"><?php echo $approvedRows; ?></h3>
-      <small class="text-muted mt-1 d-block">Approved in registry</small>
-    </div>
-  </div>
-  <div class="col-md-3">
-    <div class="card p-3 shadow-sm border-0 border-start border-4 border-primary">
-      <small class="text-muted text-uppercase fw-semibold">Ready for Authorization</small>
-      <h3 class="mb-0 fw-bold text-primary"><?php echo $readyUniqueRows; ?></h3>
-      <small class="text-muted mt-1 d-block">Unique candidate matched</small>
-    </div>
-  </div>
-  <div class="col-md-3">
-    <div class="card p-3 shadow-sm border-0 border-start border-4 border-warning">
-      <small class="text-muted text-uppercase fw-semibold">Ambiguous Candidates</small>
-      <h3 class="mb-0 fw-bold text-warning"><?php echo $ambiguousRows; ?></h3>
-      <small class="text-muted mt-1 d-block">Multiple officers match</small>
-    </div>
-  </div>
-  <div class="col-md-3">
-    <div class="card p-3 shadow-sm border-0 border-start border-4 border-danger">
-      <small class="text-muted text-uppercase fw-semibold">Missing Candidates</small>
-      <h3 class="mb-0 fw-bold text-danger"><?php echo $missingRows; ?></h3>
-      <small class="text-muted mt-1 d-block">No matching designation</small>
-    </div>
-  </div>
+<?php if($hasSelection): ?>
+<div class="row g-2 mb-3">
+  <?php foreach([
+    ['Policy not approved',$draftRows,'Review official rules'],
+    ['Approval recorded',$approvedRows,'Check current scope separately'],
+    ['One candidate',$readyUniqueRows,'Verify before authorization'],
+    ['Multiple candidates',$ambiguousRows,'Review responsibility'],
+    ['No candidate',$missingRows,'Check officer mappings'],
+  ] as [$label,$value,$note]):?>
+  <div class="col-6 col-lg"><div class="aw-kpi"><span class="small"><?=e($label)?></span><strong><?=$value?></strong><small class="text-muted"><?=e($note)?></small></div></div>
+  <?php endforeach;?>
 </div>
-
+<p class="small text-muted">Counts cover the loaded stages before the readiness status filter (up to 250 stages). Select a category to review its full escalation chain.</p>
+<?php endif;?>
 <!-- Filter Bar -->
 <div class="card shadow-sm border-0 mb-3">
   <div class="card-body">
@@ -441,7 +419,7 @@ include __DIR__ . '/../includes/employee-header.php';
       <div class="col-md-3">
         <label for="cat_id" class="form-label small fw-semibold text-muted mb-1">Category</label>
         <select id="cat_id" name="cat_id" class="form-select form-select-sm" onchange="this.form.submit()">
-          <option value="0">All Categories in Dept</option>
+          <option value="0">All categories in selected department</option>
           <?php foreach ($categories as $c): ?>
             <option value="<?php echo (int)$c['id']; ?>" <?php echo $filterCat === (int)$c['id'] ? 'selected' : ''; ?>>
               <?php echo e($c['category_name']); ?> (#<?php echo (int)$c['id']; ?>)
@@ -451,7 +429,7 @@ include __DIR__ . '/../includes/employee-header.php';
       </div>
 
       <div class="col-md-2">
-        <label for="stage" class="form-label small fw-semibold text-muted mb-1">Stage Level</label>
+        <label for="stage" class="form-label small fw-semibold text-muted mb-1">Escalation level</label>
         <select id="stage" name="stage" class="form-select form-select-sm" onchange="this.form.submit()">
           <option value="0">All Stages (1-6)</option>
           <?php for ($s = 1; $s <= 6; $s++): ?>
@@ -461,14 +439,14 @@ include __DIR__ . '/../includes/employee-header.php';
       </div>
 
       <div class="col-md-2">
-        <label for="status" class="form-label small fw-semibold text-muted mb-1">Readiness Status</label>
+        <label for="status" class="form-label small fw-semibold text-muted mb-1">What needs attention?</label>
         <select id="status" name="status" class="form-select form-select-sm" onchange="this.form.submit()">
           <option value="">All Statuses</option>
-          <option value="READY_UNIQUE" <?php echo $filterStatus === 'READY_UNIQUE' ? 'selected' : ''; ?>>Ready (Unique Candidate)</option>
-          <option value="APPROVED" <?php echo $filterStatus === 'APPROVED' ? 'selected' : ''; ?>>Authorized</option>
-          <option value="AMBIGUOUS" <?php echo $filterStatus === 'AMBIGUOUS' ? 'selected' : ''; ?>>Ambiguous</option>
+          <option value="READY_UNIQUE" <?php echo $filterStatus === 'READY_UNIQUE' ? 'selected' : ''; ?>>One candidate — verify</option>
+          <option value="APPROVED" <?php echo $filterStatus === 'APPROVED' ? 'selected' : ''; ?>>Approval recorded</option>
+          <option value="AMBIGUOUS" <?php echo $filterStatus === 'AMBIGUOUS' ? 'selected' : ''; ?>>Multiple candidates</option>
           <option value="MISSING" <?php echo $filterStatus === 'MISSING' ? 'selected' : ''; ?>>Missing Officer</option>
-          <option value="POLICY_DRAFT" <?php echo $filterStatus === 'POLICY_DRAFT' ? 'selected' : ''; ?>>Policy Draft</option>
+          <option value="POLICY_DRAFT" <?php echo $filterStatus === 'POLICY_DRAFT' ? 'selected' : ''; ?>>Policy not approved</option>
         </select>
       </div>
 
@@ -480,6 +458,7 @@ include __DIR__ . '/../includes/employee-header.php';
   </div>
 </div>
 
+<?php if(!$hasSelection): ?><div class="aw-help mb-3">Choose a department or complaint category above to see its escalation levels and the next action. <a href="?view_all=1">View all departments (first 250 stages)</a>.</div><?php endif;?>
 <!-- Bulk Authorization Form & Table -->
 <form method="post" id="bulkOfficerForm">
   <?php echo csrf_field(); ?>
@@ -488,15 +467,15 @@ include __DIR__ . '/../includes/employee-header.php';
   <div class="card shadow-sm border-0">
     <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
       <div>
-        <h5 class="mb-0 fw-bold">Officer Stage Mapping Matrix (<?php echo count($readinessRows); ?> stages examined)</h5>
-        <small class="text-muted">Review candidates matching PDF role and ward scope. Controlled bulk authorization requires genuine approval reference.</small>
+        <h5 class="mb-0 fw-bold">Escalation levels and officer responsibilities (<?php echo count($readinessRows); ?> stages examined)</h5>
+        <small class="text-muted">Candidate listings are preliminary. Verify the officer, service area and official authorization before approving.</small>
       </div>
       <?php if ($canManage): ?>
         <div class="d-flex gap-2">
-          <button type="button" class="btn btn-sm btn-outline-secondary" onclick="toggleSelectReady(true)">Select All Ready</button>
+          <button type="button" class="btn btn-sm btn-outline-secondary" onclick="toggleSelectReady(true)">Select single-candidate levels</button>
           <button type="button" class="btn btn-sm btn-outline-secondary" onclick="toggleSelectReady(false)">Deselect All</button>
           <button type="button" class="btn btn-sm btn-primary" onclick="prepareBulkModal()">
-            <i class="bi bi-shield-check me-1"></i> Bulk Authorize Selected
+            <i class="bi bi-shield-check me-1"></i> Review selected approvals
           </button>
         </div>
       <?php endif; ?>
@@ -512,8 +491,8 @@ include __DIR__ . '/../includes/employee-header.php';
             <th class="text-center" style="width: 80px;">Stage</th>
             <th>Required Role</th>
             <th>Candidate Officer(s)</th>
-            <th>Ward Scope</th>
-            <th>Authorization Status</th>
+            <th>Recorded ward mappings</th>
+            <th>Approval status / next step</th>
             <th class="text-end" style="width: 140px;">Action</th>
           </tr>
         </thead>
@@ -550,9 +529,9 @@ include __DIR__ . '/../includes/employee-header.php';
               </td>
               <td class="text-center">
                 <span class="badge bg-dark">L<?php echo $row['stage_no']; ?></span>
-                <small class="d-block text-muted"><?php echo $row['period_days']; ?>d</small>
+                <small class="d-block text-muted"><?php echo $row['period_days']; ?> day(s)</small>
               </td>
-              <td><code><?php echo e($row['required_role']); ?></code></td>
+              <td class="fw-semibold"><?php echo e($row['required_role']); ?></td>
               <td>
                 <?php if ($row['approvals']): ?>
                   <?php foreach ($row['approvals'] as $a): ?>
@@ -576,10 +555,10 @@ include __DIR__ . '/../includes/employee-header.php';
                 <?php
                   if ($row['candidates']) {
                       $allWards = array_unique(array_filter(array_map('trim', explode(',', implode(',', array_column($row['candidates'], 'wards'))))));
-                      if (count($allWards) >= 60 || !$allWards) {
-                          echo '<span class="badge bg-light text-dark border">City-wide (1..60)</span>';
+                      if (!$allWards) {
+                          echo '<span class="text-muted">No ward mapping recorded; check role scope</span>';
                       } else {
-                          echo 'Wards: ' . implode(', ', array_slice($allWards, 0, 5)) . (count($allWards) > 5 ? '...' : '');
+                          echo e(count($allWards).' mapped ward ID(s) across listed candidates');
                       }
                   } else {
                       echo '&mdash;';
@@ -588,6 +567,13 @@ include __DIR__ . '/../includes/employee-header.php';
               </td>
               <td>
                 <?php echo $row['status_badge']; ?>
+                <small class="d-block text-muted mt-1"><?=e(match($row['status']){
+                  'POLICY_DRAFT'=>'Review and approve the policy first.',
+                  'APPROVED'=>'Approval exists; test current routing for a specific ward.',
+                  'READY_UNIQUE'=>'Verify official authority and ward scope.',
+                  'AMBIGUOUS'=>'Confirm the responsible officer using official records.',
+                  default=>'Check active officer and category mappings.',
+                })?></small>
                 <?php if ($row['approvals']): ?>
                   <small class="d-block text-muted text-truncate" style="max-width: 140px;" title="<?php echo e($row['approvals'][0]['approval_reference']); ?>">
                     <?php echo e($row['approvals'][0]['approval_reference']); ?>
@@ -604,11 +590,11 @@ include __DIR__ . '/../includes/employee-header.php';
                   <?php elseif ($row['status'] === 'READY_UNIQUE' && $firstCand): ?>
                     <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2"
                             onclick="openSingleAuthModal(<?php echo $row['category_id']; ?>, <?php echo $row['stage_no']; ?>, <?php echo (int)$firstCand['id']; ?>, '<?php echo e(addslashes($row['category_name'])); ?>', '<?php echo e($row['required_role']); ?>', '<?php echo e(addslashes($firstCand['officer_name'])); ?>', '<?php echo e($firstCand['designation']); ?>', <?php echo $row['policy_approved'] ? 'true' : 'false'; ?>)">
-                      Authorize
+                      Review authorization
                     </button>
                   <?php elseif (!$row['policy_approved']): ?>
                     <a href="<?php echo e(url('employee/pdf-policy-review.php?category_id=' . $row['category_id'])); ?>" class="btn btn-sm btn-outline-secondary py-0 px-2" title="Review policy first">
-                      Approve Policy
+                      Review policy
                     </a>
                   <?php endif; ?>
                 <?php endif; ?>
