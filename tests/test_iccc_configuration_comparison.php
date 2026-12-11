@@ -1,0 +1,21 @@
+<?php
+declare(strict_types=1);
+require_once __DIR__.'/../includes/iccc-configuration-comparison.php';
+function igc_test(bool $ok,string $msg):void{if(!$ok)throw new RuntimeException($msg);}
+$si=igc_parse([['SANITARY INSPECTOR WARD DETAILS'],['S.No','Zone','SI Details','Ward','Contact Number'],['1','1','A Person','1,9','9999912345'],['2','','B Person','SO - Zone 1','8888812345'],['','','','21,22'],['S.R.I'],['S.No','Zone','SRI Details','Ward','Contact Number'],['1','4','C Person','36.37','7777712345']],'SI');
+igc_test(count($si)===3&&$si[1]['role']==='SO'&&str_contains($si[1]['scope'],'continuation')&&$si[2]['role']==='SRI','SI sections and continuation');
+$ae=igc_parse([['AE/JE DETAILS'],['ZONE 1','A Person','AE/JE','9999912345','1,9','ENG-WORKS'],['','B Person','AE/JE','8888812345','old 23',''],['ZONE 2','C Person','AE/JE','7777712345','ZONE -2 FULL','WATER SUPPLY'],['','','','','ZONE -2 FULL','ENG-SEWAGE'],['','','','','LOCATION'],['','Do not import','AE/JE','6666612345','1','']],'AE/JE');
+igc_test(count($ae)===4&&$ae[1]['department']===''&&str_contains(implode(' ',$ae[1]['notes']),'Earlier department')&&$ae[3]['name']==='','AE grouped notes and missing officer');
+$bc=igc_parse([['BILL COLLECTOR NUMBER'],['S.NO','ZONE','NAME','WARD','PHONE NUMBER'],['1','ZONE 4 (SRI)','C Person','36.37','7777712345']],'BILL COLLECTORS');
+igc_test($bc[0]['role']==='SRI'&&igc_wards($bc[0]['scope'])===[36,37],'Collector role and dot-separated wards');
+$people=[['id'=>1,'officer_name'=>'A Person','designation'=>'AE/JE','mobile_no'=>'9999912345','is_active'=>1],['id'=>2,'officer_name'=>'B Person','designation'=>'AE/JE','mobile_no'=>'8888812345','is_active'=>0]];
+$master=[['ward_no'=>'WARD-(01)','zone_no'=>'ZONE - 01'],['ward_no'=>'WARD-(09)','zone_no'=>'ZONE - 01'],['ward_no'=>'WARD-(36)','zone_no'=>'ZONE - 04']];
+$get=static fn(int $id)=>['wards'=>[['ward_no'=>'WARD-(01)','zone_no'=>'ZONE - 01']],'departments'=>['Engineering - Works'],'categories'=>['Example']];
+$rows=igc_compare_rows($ae,$people,$master,$get);
+igc_test($rows[0]['missing']===[9]&&$rows[0]['scope_valid']&&!$rows[0]['department_difference'],'Ward and department alias comparison');
+igc_test($rows[1]['status']==='Inactive phone match — review'&&$rows[1]['officer_id']===null&&!$rows[1]['scope_valid'],'Inactive identity and special scope');
+igc_test($rows[3]['status']==='Missing officer','Missing name never matched');
+$bad=$ae[0];$bad['zone']=4;$bad['phones']=['9999912345','8888812345'];$r=igc_compare_rows([$bad],$people,$master,$get)[0];igc_test(!$r['scope_valid']&&$r['officer_id']===null,'Invalid zone and multiple phone guard');
+$s=igc_summary($rows);igc_test($s['rows']===4&&$s['active_ids']===1&&$s['ward_diff']===1,'Summary');
+try{igc_parse([['wrong'],['1','2','3']],'SI');throw new LogicException('Bad format accepted');}catch(RuntimeException $e){}
+echo "PASS: ICCC parsing, matching, ward/zone, department aliases, incomplete rows and comparison summary.\n";

@@ -4,6 +4,7 @@ require_once __DIR__.'/../includes/bootstrap.php';
 require_once __DIR__.'/../includes/administration-workspace.php';
 require_once __DIR__.'/../includes/officer-authority.php';
 require_once __DIR__.'/../includes/routing-configuration-drafts.php';
+require_once __DIR__.'/../includes/iccc-configuration-comparison.php';
 $user=require_roles(['Super Admin','Admin']);require_permission('masters.view');
 if(!role_feature_allowed($user,'routing-config-drafts'))role_feature_deny();
 $pdo=db();$pageTitle='Officer & Escalation Configuration';
@@ -12,6 +13,11 @@ $ready=(int)$pdo->query("SELECT COUNT(*) FROM information_schema.TABLES WHERE TA
 $download=(string)($_GET['download']??'');
 if($download!==''){
  if(!$canEdit)role_feature_deny();
+ if(in_array($download,['iccc-si','iccc-ae','iccc-bc'],true)){
+  $tab=['iccc-si'=>'SI','iccc-ae'=>'AE/JE','iccc-bc'=>'BILL COLLECTORS'][$download];
+  header('Content-Type: text/csv; charset=utf-8');header('Content-Disposition: attachment; filename="'.$download.'-template.csv"');header('Cache-Control: no-store');
+  $out=fopen('php://output','wb');fwrite($out,"\xEF\xBB\xBF");foreach(igc_template($tab) as $row)fputcsv($out,$row,',','"','');fclose($out);exit;
+ }
  if($download==='xlsx'&&!class_exists('ZipArchive')){http_response_code(503);exit('Enable PHP zip or download the CSV template.');}
  if($download==='xlsx'){
   $path=rcd_template_xlsx();header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');header('Content-Disposition: attachment; filename="Officer_Configuration_Template.xlsx"');header('Cache-Control: no-store');readfile($path);unlink($path);exit;
@@ -32,10 +38,13 @@ if($download!==''){
  }
  http_response_code(400);exit('Unsupported download.');
 }
-$error='';
+$error='';$comparison=null;$comparisonSummary=[];
 if(($_SERVER['REQUEST_METHOD']??'GET')==='POST'){
  require_permission('masters.manage');if(!$canEdit)role_feature_deny();verify_csrf();
  try{
+  if(($_POST['source_type']??'')==='compare_iccc'){
+   $comparison=igc_compare($pdo,igc_from_uploads());$comparisonSummary=igc_summary($comparison);
+  }else{
   if(!$ready)throw new RuntimeException('Install the additive draft migration first.');
   $date=(string)($_POST['effective_date']??'');$reference=trim((string)($_POST['order_reference']??''));
   $source=(string)($_POST['source_type']??'');
@@ -52,9 +61,10 @@ if(($_SERVER['REQUEST_METHOD']??'GET')==='POST'){
   $rows=rcd_normalize($matrix);$id=rcd_save($pdo,$rows,$source,$reference,$date,$hash,(int)$user['id']);
   flash('success','Draft #'.$id.' saved. No routing or complaints changed.');
   redirect('employee/routing-configuration.php?draft='.$id);
+  }
  }catch(Throwable $e){
-  log_message('Routing draft rejected: '.$e->getMessage());
-  $error=$e instanceof PDOException?'Database validation failed; no draft was saved.':$e->getMessage();
+  log_message('Routing configuration request rejected: '.$e->getMessage());
+  $error=$e instanceof PDOException?'Database comparison or draft validation failed.':$e->getMessage();
  }
 }
 $masters=[];
@@ -75,6 +85,7 @@ administration_workspace($user,'settings','routing-configuration.php','Officer &
 <?php if(!$ready):?><div class="alert alert-danger">Draft tables are not installed. Apply database/migrations/2026_12_routing_configuration_drafts.sql to the local database only.</div><?php endif;?>
 <?php if($error!==''):?><div class="alert alert-danger"><?=e($error)?></div><?php endif;?>
 <?php if($canEdit):?>
+<?php include __DIR__.'/../includes/iccc-configuration-comparison-view.php'; ?>
 <div class="card content-card p-3 mb-3"><h2 class="h5">Templates & master IDs</h2><div class="d-flex flex-wrap gap-2">
 <?php if(class_exists('ZipArchive')&&class_exists('DOMDocument')):?><a class="btn btn-outline-success" href="?download=xlsx">Download Excel template</a><?php endif;?>
 <a class="btn btn-outline-success" href="?download=csv">Download CSV template</a><a class="btn btn-outline-secondary" href="?download=masters">Download master reference CSV</a>
@@ -88,7 +99,7 @@ administration_workspace($user,'settings','routing-configuration.php','Officer &
 <label class="form-label mt-2">Proposed effective date</label><input class="form-control" type="date" name="effective_date" min="<?=e(date('Y-m-d'))?>" required>
 <label class="form-label mt-2">Official order reference</label><input class="form-control" name="order_reference" minlength="8" maxlength="255" required>
 <button class="btn btn-primary mt-3">Validate & save draft</button></form></div>
-<div class="col-lg-6"><form class="card content-card p-3 h-100" method="post" enctype="multipart/form-data"><?=csrf_field()?><input type="hidden" name="source_type" value="upload"><h2 class="h5">Excel / CSV bulk changes</h2><p>Upload the single-sheet template with up to 1,000 changes. Formulas, duplicate slots and invalid IDs are rejected.</p><label class="form-label">Configuration file</label><input type="file" class="form-control" name="changes" accept=".xlsx,.csv" required>
+<div class="col-lg-6"><form class="card content-card p-3 h-100" method="post" enctype="multipart/form-data"><?=csrf_field()?><input type="hidden" name="source_type" value="upload"><h2 class="h5">Standard routing-rule template (draft)</h2><p>Upload the single-sheet template with up to 1,000 changes. Formulas, duplicate slots and invalid IDs are rejected.</p><label class="form-label">Configuration file</label><input type="file" class="form-control" name="changes" accept=".xlsx,.csv" required>
 <label class="form-label mt-2">Proposed effective date</label><input class="form-control" type="date" name="effective_date" min="<?=e(date('Y-m-d'))?>" required>
 <label class="form-label mt-2">Official order reference</label><input class="form-control" name="order_reference" minlength="8" maxlength="255" required>
 <button class="btn btn-primary mt-3">Validate & save draft</button><p class="small text-muted mt-3">No officer, ward or zone master is overwritten. The uploaded source is not retained; its SHA-256 and normalized rows are recorded.</p></form></div></div><?php endif;endif;?>
