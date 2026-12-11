@@ -31,6 +31,7 @@ function igc_csv(string $path):array{
  try{
   while(($r=fgetcsv($f,65536,',','"',''))!==false){
    if(!$out)$r[0]=preg_replace('/^\xEF\xBB\xBF/','',(string)$r[0]);
+   foreach(array_slice($r,0,6) as $v)if(!preg_match('//u',(string)$v)||str_contains((string)$v,"\0"))throw new RuntimeException('CSV must contain valid UTF-8 text.');
    $out[]=array_slice($r,0,6);if(count($out)>1000)throw new RuntimeException('CSV exceeds 1,000 rows. Export only the responsibility tab.');
   }
  }finally{fclose($f);}
@@ -113,11 +114,11 @@ function igc_parse(array $matrix,string $tab):array{
   $r[0]=preg_replace('/^\xEF\xBB\xBF/','',$r[0]);$line=$i+1;$notes=[];
   if($tab==='AE/JE'){
    if($line===1){
-    if(stripos($r[0],'AE/JE')!==false||strcasecmp($r[0],'Zone')===0){$recognized=true;continue;}
+    if(stripos($r[0],'AE/JE')!==false||(strcasecmp($r[0],'Zone')===0&&strcasecmp($r[1],'Employee Name')===0&&strcasecmp($r[2],'Designation')===0)){$recognized=true;continue;}
    }
    if(stripos($r[1],'SRI - REVENUE')!==false||strtoupper($r[4])==='LOCATION'||strtoupper($r[5])==='LOCATION')break;
    if($r[0]!==''){
-    $z=igc_zone($r[0]);if($z){$zone=$z;$groupDept='';$recognized=true;}else{$zone=0;$groupDept='';$notes[]='Unrecognized zone heading';}
+    $z=igc_zone($r[0]);if($z){$zone=$z;$groupDept='';}else{$zone=0;$groupDept='';$notes[]='Unrecognized zone heading';}
    }
    [$name,$role,$phone,$scope,$dept]=array_slice($r,1,5);
    if($name===''&&($scope===''||stripos($scope,'zone')===false))continue;
@@ -126,7 +127,11 @@ function igc_parse(array $matrix,string $tab):array{
   }else{
    if($tab==='SI'&&preg_match('/^S\.?R\.?I\.?$/i',$r[0])){$section='SRI';$zone=0;continue;}
    if(stripos($r[0],'S.No')!==false||stripos($r[0],'DETAILS')!==false||stripos($r[0],'NUMBER')!==false){
-    if(stripos($r[0],'S.No')!==false)$recognized=true;continue;
+    if(stripos($r[0],'S.No')!==false){
+     if($tab==='SI'&&preg_match('/^S(?:R)?I\s+Details$/i',$r[2]))$recognized=true;
+     if($tab==='BILL COLLECTORS'&&strcasecmp($r[2],'NAME')===0&&stripos($r[4],'PHONE')!==false)$recognized=true;
+    }
+    continue;
    }
    if($r[1]!==''){$zone=igc_zone($r[1]);if(!$zone)$notes[]='Unrecognized zone heading';}
    $name=$r[2];$phone=$r[4];$scope=$r[3];$dept='';
@@ -169,7 +174,7 @@ function igc_compare_rows(array $rows,array $people,array $masterWards,callable 
   if($r['name']==='')$status='Missing officer';
   elseif(count($r['phones'])>1)$status='Multiple contacts — review';
   elseif(count($active)===1){
-   $person=$active[0];$status=igc_name_key($person['officer_name'])===igc_name_key($r['name'])?'Phone and normalized name match':'Unique active phone — review name';
+   $person=$active[0];$key=igc_name_key($r['name']);$status=$key!==''&&igc_name_key($person['officer_name'])===$key?'Phone and normalized name match':'Unique active phone — review name';
    if(count($matches)>1)$notes[]='Phone also appears on historical profiles';
   }elseif(count($active)>1)$status='Ambiguous active phone';
   elseif($matches)$status='Inactive phone match — review';

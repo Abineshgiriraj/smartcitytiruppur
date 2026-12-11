@@ -7,6 +7,7 @@ require_once __DIR__.'/../includes/routing-configuration-drafts.php';
 require_once __DIR__.'/../includes/iccc-configuration-comparison.php';
 $user=require_roles(['Super Admin','Admin']);require_permission('masters.view');
 if(!role_feature_allowed($user,'routing-config-drafts'))role_feature_deny();
+header('Cache-Control: no-store');
 $pdo=db();$pageTitle='Officer & Escalation Configuration';
 $canEdit=can_access_permission($user,'masters.manage')&&role_feature_allowed($user,'master-write');
 $ready=(int)$pdo->query("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('routing_configuration_drafts','routing_configuration_draft_rows')")->fetchColumn()===2;

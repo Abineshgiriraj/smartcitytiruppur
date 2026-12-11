@@ -18,4 +18,20 @@ igc_test($rows[3]['status']==='Missing officer','Missing name never matched');
 $bad=$ae[0];$bad['zone']=4;$bad['phones']=['9999912345','8888812345'];$r=igc_compare_rows([$bad],$people,$master,$get)[0];igc_test(!$r['scope_valid']&&$r['officer_id']===null,'Invalid zone and multiple phone guard');
 $s=igc_summary($rows);igc_test($s['rows']===4&&$s['active_ids']===1&&$s['ward_diff']===1,'Summary');
 try{igc_parse([['wrong'],['1','2','3']],'SI');throw new LogicException('Bad format accepted');}catch(RuntimeException $e){}
+try{igc_parse([['S.NO','ZONE','NAME','WARD','PHONE NUMBER'],['1','1','A Person','1','9999912345']],'SI');throw new LogicException('Wrong tab accepted');}catch(RuntimeException $e){}
+if(class_exists('ZipArchive')&&class_exists('DOMDocument')){
+ $path=rcd_template_xlsx();
+ try{
+  $zip=new ZipArchive();igc_test($zip->open($path)===true,'Open synthetic workbook');
+  $book=$zip->getFromName('xl/workbook.xml');
+  igc_test($zip->addFromString('xl/workbook.xml',str_replace('Routing Changes','SI',$book)),'Name responsibility worksheet');
+  $matrix=[['SANITARY INSPECTOR WARD DETAILS'],['S.No','Zone','SI Details','Ward','Contact Number'],['1','1','A Person','1,9','9999912345']];
+  $xml='<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>';
+  foreach($matrix as $i=>$row){$n=$i+1;$xml.='<row r="'.$n.'">';foreach($row as $j=>$v)$xml.='<c r="'.chr(65+$j).$n.'" t="inlineStr"><is><t>'.htmlspecialchars($v,ENT_XML1,'UTF-8').'</t></is></c>';$xml.='</row>';}
+  $xml.='</sheetData></worksheet>';
+  igc_test($zip->addFromString('xl/worksheets/sheet1.xml',$xml)&&$zip->close(),'Save fixture workbook');
+  $wb=igc_workbook($path);igc_test(isset($wb['SI'])&&count(igc_parse($wb['SI'],'SI'))===1,'XLSX worksheet read');
+ }finally{unlink($path);}
+ echo "PASS: ICCC XLSX fixture.\n";
+}else echo "SKIP: PHP zip/DOM unavailable; CSV supported.\n";
 echo "PASS: ICCC parsing, matching, ward/zone, department aliases, incomplete rows and comparison summary.\n";
