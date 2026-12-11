@@ -6,6 +6,7 @@ require_once __DIR__.'/../includes/officer-authority.php';
 require_once __DIR__.'/../includes/routing-configuration-drafts.php';
 require_once __DIR__.'/../includes/iccc-configuration-comparison.php';
 require_once __DIR__.'/../includes/iccc-pending-impact.php';
+require_once __DIR__.'/../includes/iccc-configuration-activation.php';
 $user=require_roles(['Super Admin','Admin']);require_permission('masters.view');
 if(!role_feature_allowed($user,'routing-config-drafts'))role_feature_deny();
 header('Cache-Control: no-store');
@@ -41,16 +42,52 @@ if($download!==''){
  http_response_code(400);exit('Unsupported download.');
 }
 $error='';$comparison=null;$comparisonSummary=[];$impact=null;$impactError='';
+$activationOptions=[];$activationPlan=null;$activationToken='';$activationRef='';$activationError='';
+$canActivate=$canEdit&&$user['role']==='Super Admin'&&can_manage_all_complaints($user)&&can_access_permission($user,'complaints.view')&&can_access_permission($user,'complaints.update')&&role_feature_allowed($user,'complaints')&&role_feature_allowed($user,'detail')&&igc_apply_local();
+$activationReady=$canActivate&&igc_apply_ready($pdo);
 if(($_SERVER['REQUEST_METHOD']??'GET')==='POST'&&empty($_POST)&&empty($_FILES)&&(int)($_SERVER['CONTENT_LENGTH']??0)>0){http_response_code(413);exit('Upload exceeds PHP request size limit. Select fewer or smaller files.');}
 if(($_SERVER['REQUEST_METHOD']??'GET')==='POST'){
  require_permission('masters.manage');if(!$canEdit)role_feature_deny();verify_csrf();
  try{
-  if(($_POST['source_type']??'')==='compare_iccc'){
+  $action=$_POST['source_type']??'';
+  if(in_array($action,['validate_iccc_activation','apply_iccc_activation'],true)){
+   if(!$activationReady)throw new RuntimeException('Local activation permission or migration unavailable.');
+   $saved=$_SESSION['igc_activation_options']??null;
+   if(!$saved||$saved['actor']!==(int)$user['id']||$saved['expires']<time())throw new RuntimeException('Comparison expired. Upload again.');
+   $activationOptions=$saved['options'];
+   if($action==='validate_iccc_activation'){
+    unset($_SESSION['igc_activation_plan']);
+    if(($_POST['verified']??'')!=='1')throw new RuntimeException('Confirm identity, category and official ward authority.');
+    $activationRef=trim((string)($_POST['activation_reference']??''));
+    if(mb_strlen($activationRef)<8||mb_strlen($activationRef)>255)throw new RuntimeException('Enter an order reference (8–255 characters).');
+    $slots=igc_select_slots($activationOptions,$_POST['slot_keys']??null);
+    $pdo->exec('START TRANSACTION READ ONLY');
+    try{$activationPlan=igc_activation_plan($pdo,$slots);}finally{$pdo->exec('ROLLBACK');}
+    if(!$activationPlan['blocked']&&$activationPlan['rules']){
+     $activationToken=bin2hex(random_bytes(24));
+     $_SESSION['igc_activation_plan']=['actor'=>(int)$user['id'],'expires'=>time()+600,'token'=>$activationToken,'slots'=>$slots,'fingerprint'=>igc_activation_fingerprint($activationPlan),'reference'=>$activationRef];
+    }
+   }else{
+    $review=$_SESSION['igc_activation_plan']??null;unset($_SESSION['igc_activation_plan']);
+    if(!$review||$review['actor']!==(int)$user['id']||$review['expires']<time()||!hash_equals($review['token'],(string)($_POST['activation_token']??''))||($_POST['confirmed']??'')!=='1')throw new RuntimeException('Confirm a fresh validated preview.');
+    $batch=igc_activation_apply($pdo,$review['slots'],$review['fingerprint'],$review['reference'],(int)$user['id']);
+    unset($_SESSION['igc_activation_options']);
+    flash('success','Local configuration activation #'.$batch.' committed. Exact Level 1 rules and eligible pending handovers updated.');
+    redirect('employee/routing-configuration.php?activation='.$batch);
+   }
+  }elseif($action==='compare_iccc'){
+   unset($_SESSION['igc_activation_options'],$_SESSION['igc_activation_plan']);
    $comparison=igc_compare($pdo,igc_from_uploads());$comparisonSummary=igc_summary($comparison);
    if(can_manage_all_complaints($user)&&can_access_permission($user,'complaints.view')&&role_feature_allowed($user,'complaints')&&role_feature_allowed($user,'detail')){
     try{$impact=igc_pending_impact($pdo,$comparison);}
     catch(Throwable $impactException){log_message('ICCC impact preview failed: '.$impactException->getMessage());$impactError=$impactException instanceof PDOException?'Pending impact could not be calculated from the database.':$impactException->getMessage();}
    }else $impactError='Citywide complaint-view permission is required for the pending impact preview.';
+   if($activationReady&&$impact!==null){
+    try{
+     $activationOptions=igc_slot_options($pdo,$impact['scopes']);
+     $_SESSION['igc_activation_options']=['actor'=>(int)$user['id'],'expires'=>time()+1800,'options'=>$activationOptions];
+    }catch(Throwable $err){log_message('ICCC activation options: '.$err->getMessage());$activationError='Exact rule options could not be prepared. No changes applied.';}
+   }
   }else{
   if(!$ready)throw new RuntimeException('Install the additive draft migration first.');
   $date=(string)($_POST['effective_date']??'');$reference=trim((string)($_POST['order_reference']??''));
@@ -89,7 +126,7 @@ if($ready){
 include __DIR__.'/../includes/employee-header.php';
 administration_workspace($user,'settings','routing-configuration.php','Officer & Escalation Configuration','Prepare validated future routing changes from one place.');
 ?>
-<div class="alert alert-warning"><strong>Draft-only preview release.</strong> Publishing is disabled. Existing registration, mapping and escalation logic is unchanged. An effective date is a proposal, not an automatic activation date.</div>
+<div class="alert alert-warning"><strong>Local activation trial.</strong> The comparison and ordinary drafts are read-only or proposals. Verified exact Level 1 rule changes can be applied in the isolated local test environment only; no general officer mapping changes or higher-stage transfers.</div>
 <?php if(!$ready):?><div class="alert alert-danger">Draft tables are not installed. Apply database/migrations/2026_12_routing_configuration_drafts.sql to the local database only.</div><?php endif;?>
 <?php if($error!==''):?><div class="alert alert-danger"><?=e($error)?></div><?php endif;?>
 <?php if($canEdit):?>
@@ -99,13 +136,14 @@ administration_workspace($user,'settings','routing-configuration.php','Officer &
   <button type="button" class="btn <?= $configTab?'btn-outline-primary':'btn-primary' ?>" id="rcd-tab-compare" aria-pressed="<?= $configTab?'false':'true' ?>" aria-controls="rcd-compare-pane">1. Upload &amp; compare</button>
   <button type="button" class="btn <?= $configTab?'btn-primary':'btn-outline-primary' ?>" id="rcd-tab-config" aria-pressed="<?= $configTab?'true':'false' ?>" aria-controls="rcd-config-pane">2. Configuration drafts</button>
  </div>
- <p class="small text-muted mt-2 mb-0">Compare the uploaded responsibility list first. Configuration drafts are separate proposals; neither action activates new routing.</p>
+ <p class="small text-muted mt-2 mb-0">Compare the uploaded responsibility list first. Configuration drafts are separate proposals. Use the local exact-rule approval section for verified activation.</p>
 </div>
 <section id="rcd-compare-pane"<?= $configTab?' class="d-none"':'' ?>>
 <?php include __DIR__.'/../includes/iccc-configuration-comparison-view.php'; ?>
+<?php include __DIR__.'/../includes/iccc-configuration-activation-view.php'; ?>
 </section>
 <section id="rcd-config-pane"<?= !$configTab?' class="d-none"':'' ?>>
-<div class="alert alert-info"><strong>Configuration activation is not available yet.</strong> The current routing engine does not isolate existing complaints from newly approved responsibilities. Manual or ID-based uploads save proposed rules only. The spreadsheet comparison does not create a configuration draft automatically.</div>
+<div class="alert alert-info"><strong>Manual and ID-based drafts remain proposals.</strong> The local exact-rule activation trial is available from Upload &amp; Compare after verifying spreadsheet responsibilities.</div>
 <?php if($ready):?><div class="row g-3 mb-3">
 <div class="col-lg-12"><form class="card content-card p-3 h-100" method="post"><?=csrf_field()?><input type="hidden" name="source_type" value="manual"><h2 class="h5">Manual routing change</h2>
 <?php foreach(['department_id'=>'Department','category_id'=>'Category','zone_id'=>'Zone','ward_id'=>'Ward','stage_no'=>'Escalation stage','new_officer_id'=>'Proposed officer'] as $field=>$label):?>

@@ -1,0 +1,122 @@
+<?php
+declare(strict_types=1);
+require_once __DIR__.'/officer-handover.php';
+// Local-only first activation release. Never enable on a shared/live database.
+function igc_apply_local():bool{
+ $root=strtolower(str_replace('\\','/',(string)realpath(__DIR__.'/..')));
+ return $root==='d:/xampp/htdocs/test/smartcitytiruppur'
+  && defined('APP_ENV')&&APP_ENV==='local'
+  && defined('BASE_URL')&&BASE_URL==='/test/smartcitytiruppur'
+  && defined('DB_HOST')&&in_array(DB_HOST,['127.0.0.1','localhost'],true)
+  && in_array($_SERVER['REMOTE_ADDR']??'',['127.0.0.1','::1'],true);
+}
+function igc_apply_ready(PDO $pdo):bool{
+ if(!handover_schema_ready($pdo))return false;
+ return (int)$pdo->query("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='iccc_configuration_activations' AND ENGINE='InnoDB'")->fetchColumn()===1;
+}
+function igc_slot_key(array $r):string{
+ return implode(':',array_map('intval',[$r['department_id'],$r['category_id'],$r['zone_id'],$r['ward_id'],1]));
+}
+function igc_slot_options(PDO $pdo,array $scopes):array{
+ $options=[];$people=[];$categories=[];$wards=[];
+ foreach(handover_query($pdo,"SELECT o.id,o.officer_name,o.designation FROM officers o JOIN users u ON u.id=o.user_id WHERE o.is_active=1 AND u.is_active=1 AND u.role IN ('Officer','Field Officer')") as $r)$people[(int)$r['id']]=$r;
+ foreach(handover_query($pdo,"SELECT w.id,w.ward_no,w.zone_id,z.zone_no FROM wards w JOIN zones z ON z.id=w.zone_id WHERE w.is_active=1 AND z.is_active=1") as $w){
+  if(preg_match('/\d+/',$w['ward_no'],$wn)&&preg_match('/\d+/',$w['zone_no'],$zn))$wards[(int)$zn[0].':'.(int)$wn[0]][]=$w;
+ }
+ $q=$pdo->prepare("SELECT c.id category_id,c.category_name,d.id department_id,d.department_name FROM complaint_categories c JOIN departments d ON d.id=c.department_id AND d.is_active=1 JOIN officer_department_map dm ON dm.department_id=d.id AND dm.officer_id=? WHERE c.is_active=1 AND (NOT EXISTS(SELECT 1 FROM officer_category_map a WHERE a.category_id=c.id) OR EXISTS(SELECT 1 FROM officer_category_map a WHERE a.category_id=c.id AND a.officer_id=?)) ORDER BY d.department_name,c.category_name,c.id");
+ foreach($scopes as $idx=>$s){
+  $oid=(int)$s['officer_id'];$o=$people[$oid]??null;if(!$o||!$s['missing'])continue;
+  if(!isset($categories[$oid])){$q->execute([$oid,$oid]);$categories[$oid]=$q->fetchAll(PDO::FETCH_ASSOC);}
+  foreach($categories[$oid] as $cat){
+   if(!in_array($cat['department_name'],$s['departments'],true))continue;
+   $cid=(int)$cat['category_id'];$policy=pdf_policy_routing_ready($pdo,$cid);$step=$policy?pdf_policy_stage($policy,1):null;
+   if(!$step||(int)$step['period_days']<=0||pdf_stage1_quarantined_reason($cid)!==null||officer_stage_forbidden_title($o['designation'],1,$oid,$o['officer_name'])||!pdf_policy_role_matches($step['role_label'],$o['designation']))continue;
+   foreach($s['missing'] as $wn){
+    $ws=$wards[$s['zone'].':'.$wn]??[];if(count($ws)!==1)continue;$w=$ws[0];
+    $slot=$cat+['zone_id'=>(int)$w['zone_id'],'ward_id'=>(int)$w['id'],'zone_no'=>$w['zone_no'],'ward_no'=>$w['ward_no'],'new_officer_id'=>$oid,'name'=>$o['officer_name'],'designation'=>$o['designation'],'source_row'=>(int)$idx,'department_provisional'=>(bool)$s['department_inferred']];
+    $key=igc_slot_key($slot).':'.$oid;$options[$key]=$slot;
+    if(count($options)>3000)throw new RuntimeException('Too many exact rule options. Compare smaller files.');
+   }
+  }
+ }
+ ksort($options);return $options;
+}
+function igc_select_slots(array $options,$keys):array{
+ if(!is_array($keys)||!$keys||count($keys)>200)throw new RuntimeException('Select 1–200 exact rule options.');
+ $slots=[];$seen=[];
+ foreach($keys as $key){
+  if(!is_string($key)||!isset($options[$key]))throw new RuntimeException('Unknown or expired rule option.');
+  $r=$options[$key];$k=igc_slot_key($r);
+  if(isset($seen[$k]))throw new RuntimeException('More than one officer selected for the same routing slot.');
+  $seen[$k]=true;$slots[$k]=$r;
+ }
+ ksort($slots);return array_values($slots);
+}
+function igc_activation_plan(PDO $pdo,array $slots,bool $lock=false):array{
+ $rules=[];$items=[];$higher=[];$blocked=[];
+ $active=[];
+ foreach(handover_query($pdo,"SELECT o.id,o.officer_name,o.designation FROM officers o JOIN users u ON u.id=o.user_id WHERE o.is_active=1 AND u.is_active=1 AND u.role IN ('Officer','Field Officer')") as $o)$active[(int)$o['id']]=$o;
+ foreach($slots as $r){
+  $d=(int)$r['department_id'];$c=(int)$r['category_id'];$z=(int)$r['zone_id'];$w=(int)$r['ward_id'];$o=(int)$r['new_officer_id'];$key=igc_slot_key($r);
+  $person=$active[$o]??null;$policy=pdf_policy_routing_ready($pdo,$c);$step=$policy?pdf_policy_stage($policy,1):null;
+  $days=(int)($step['period_days']??0);
+  $maps=handover_query($pdo,'SELECT EXISTS(SELECT 1 FROM officer_department_map WHERE officer_id=? AND department_id=?) AS dept, EXISTS(SELECT 1 FROM officer_category_map WHERE category_id=?) AS any_cat, EXISTS(SELECT 1 FROM officer_category_map WHERE officer_id=? AND category_id=?) AS cat, EXISTS(SELECT 1 FROM officer_stage_approvals WHERE officer_id=? AND category_id=? AND stage_no=1 AND revoked_at IS NOT NULL) AS revoked',[$o,$d,$c,$o,$c,$o,$c])[0];
+  if(!$person||!valid_complaint_routing_context($pdo,$d,$c,$z,$w)||!$step||$days<1||pdf_stage1_quarantined_reason($c)!==null||officer_stage_forbidden_title($person['designation'],1,$o,$person['officer_name'])||!pdf_policy_role_matches($step['role_label'],$person['designation'])||!(int)$maps['dept']||((int)$maps['any_cat']&&!(int)$maps['cat'])||(int)$maps['revoked']){
+   $blocked[]=$key.': current policy, identity, mapping or authority check failed.';continue;
+  }
+  if($person['officer_name']!==$r['name']||$person['designation']!==$r['designation']){$blocked[]=$key.': officer details changed; re-upload.';continue;}
+  $prior=handover_query($pdo,'SELECT id,officer_id,escalation_days,is_active FROM department_allocations WHERE department_id=? AND category_id=? AND zone_id=? AND ward_id=? AND stage_no=1'.($lock?' FOR UPDATE':''),[$d,$c,$z,$w]);
+  if(count($prior)>1){$blocked[]=$key.': duplicate exact rules.';continue;}
+  if($prior&&(int)$prior[0]['is_active']===1&&(int)$prior[0]['escalation_days']!==$days){$blocked[]=$key.': old exact SLA conflicts with approved policy.';continue;}
+  $rules[]=$r+['prior'=>$prior[0]??null,'days'=>$days,'required_role'=>$step['role_label']];
+  $cases=handover_query($pdo,"SELECT id,reference_no,status,is_deleted,assigned_officer_id,department_id,category_id,zone_id,ward_id,created_at,due_at FROM complaints WHERE department_id=? AND category_id=? AND zone_id=? AND ward_id=? AND is_deleted=0 AND status NOT IN ('Resolved','Closed','Rejected') ORDER BY id".($lock?' FOR UPDATE':''),[$d,$c,$z,$w]);
+  foreach($cases as $case){
+   $cid=(int)$case['id'];$stage=complaint_last_stage($pdo,$cid);
+   if($stage>=2&&$stage<=6){$higher[$cid]=['id'=>$cid,'reference_no'=>$case['reference_no'],'stage'=>$stage,'officer'=>(int)$case['assigned_officer_id'],'due_at'=>$case['due_at']];continue;}
+   if($stage!==1||!in_array($case['status'],['Registered','Assigned','Acknowledged','In Progress','Reopened'],true)||!(int)$case['assigned_officer_id']){$blocked[]=$case['reference_no'].': missing assignment or unsupported status/stage.';continue;}
+   try{
+    $ctx=handover_current_context($pdo,$case);
+    if($ctx['stage']!==1||$ctx['intake'])throw new RuntimeException('Intake or non-Level-1 case requires separate review.');
+    if((int)$case['assigned_officer_id']!==$o)$items[$cid]=['case'=>$case,'ctx'=>$ctx,'target'=>$o,'name'=>$person['officer_name']];
+   }catch(RuntimeException $e){$blocked[]=$case['reference_no'].': '.$e->getMessage();}
+   if(count($items)>1000)throw new RuntimeException('Too many pending transfers; select fewer exact rules.');
+  }
+ }
+ ksort($items);ksort($higher);
+ return ['rules'=>$rules,'items'=>array_values($items),'higher'=>array_values($higher),'blocked'=>$blocked];
+}
+function igc_activation_fingerprint(array $plan):string{return hash('sha256',json_encode($plan,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE));}
+function igc_activation_apply(PDO $pdo,array $slots,string $fingerprint,string $reference,int $actor):int{
+ if(!igc_apply_local()||!igc_apply_ready($pdo))throw new RuntimeException('Local activation or required migrations unavailable.');
+ if($actor<1||mb_strlen($reference)<8||mb_strlen($reference)>255)throw new RuntimeException('Enter a valid order reference.');
+ if((int)$pdo->query("SELECT GET_LOCK('smartcity_pdf_escalation',5)")->fetchColumn()!==1)throw new RuntimeException('Escalation worker is busy. Preview again.');
+ try{
+  $pdo->exec('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');$pdo->beginTransaction();
+  handover_query($pdo,'SELECT id FROM officers WHERE is_active=1 ORDER BY id FOR UPDATE');
+  $plan=igc_activation_plan($pdo,$slots,true);
+  if(!$plan['rules']||$plan['blocked']||!hash_equals($fingerprint,igc_activation_fingerprint($plan)))throw new RuntimeException('Preview changed or blocked. No changes saved. Validate again.');
+  $at=(string)$pdo->query('SELECT NOW()')->fetchColumn();
+  $pdo->prepare('INSERT INTO iccc_configuration_activations(order_reference,approved_by,applied_at,plan_json) VALUES(?,?,?,?)')->execute([$reference,$actor,$at,json_encode($plan,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE)]);
+  $batch=(int)$pdo->lastInsertId();
+  // Exact Level 1 routing only. No general map, designation, category or SLA modification.
+  $up=$pdo->prepare('INSERT INTO department_allocations(department_id,category_id,zone_id,ward_id,stage_no,officer_id,escalation_days,is_active) VALUES(?,?,?,?,1,?,?,1) ON DUPLICATE KEY UPDATE officer_id=VALUES(officer_id),escalation_days=VALUES(escalation_days),is_active=1,updated_at=NOW()');
+  foreach($plan['rules'] as $r){
+   $up->execute([$r['department_id'],$r['category_id'],$r['zone_id'],$r['ward_id'],$r['new_officer_id'],$r['days']]);
+   if(!officer_stage_authorized($pdo,(int)$r['category_id'],1,(int)$r['new_officer_id'],(int)$r['department_id'],(int)$r['ward_id']))throw new RuntimeException('Post-write routing authority failed.');
+  }
+  $transfers=[];
+  foreach($plan['items'] as $item){
+   $c=$item['case'];$ctx=$item['ctx'];$source=(int)$c['assigned_officer_id'];$target=$item['target'];$cid=(int)$c['id'];
+   if(!isset($transfers[$source])){
+    $pdo->prepare("INSERT INTO officer_transfers(source_officer_id,reason,remarks,method,selection_scope,disposition,approved_by,created_at,routing_changes) VALUES(?,'Ward Transfer',?,'automatic','selected','keep',?,?,?)")->execute([$source,'ICCC activation #'.$batch.' / '.$reference,$actor,$at,json_encode(['activation_id'=>$batch],JSON_THROW_ON_ERROR)]);
+    $transfers[$source]=(int)$pdo->lastInsertId();
+   }
+   $q=$pdo->prepare('UPDATE complaint_assignments SET is_current=0,unassigned_at=? WHERE id=? AND complaint_id=? AND officer_id=? AND is_current=1');$q->execute([$at,$ctx['assignment_id'],$cid,$source]);if($q->rowCount()!==1)throw new RuntimeException('Assignment changed.');
+   $pdo->prepare('INSERT INTO complaint_assignments(complaint_id,officer_id,assigned_by,assigned_at,is_current) VALUES(?,?,?,?,1)')->execute([$cid,$target,$actor,$at]);$new=(int)$pdo->lastInsertId();
+   $q=$pdo->prepare('UPDATE complaints SET assigned_officer_id=?,updated_at=? WHERE id=? AND assigned_officer_id=? AND is_deleted=0 AND status=? AND due_at <=> ?');$q->execute([$target,$at,$cid,$source,$c['status'],$c['due_at']]);if($q->rowCount()!==1)throw new RuntimeException('Complaint changed.');
+   $pdo->prepare('INSERT INTO officer_transfer_complaints(transfer_id,complaint_id,previous_officer_id,new_officer_id,previous_assignment_id,new_assignment_id,original_status,escalation_stage,original_stage_started_at,original_due_at,transferred_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)')->execute([$transfers[$source],$cid,$source,$target,$ctx['assignment_id'],$new,$c['status'],$ctx['stage'],$ctx['start'],$c['due_at'],$at]);
+   $pdo->prepare('INSERT INTO complaint_status_history(complaint_id,old_status,new_status,remarks,changed_by,changed_at) VALUES(?,?,?,?,?,?)')->execute([$cid,$c['status'],$c['status'],'ICCC configuration handover #'.$batch.'. Stage and deadline preserved.',$actor,$at]);
+  }
+  $pdo->commit();return $batch;
+ }catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();throw $e;}finally{$pdo->query("SELECT RELEASE_LOCK('smartcity_pdf_escalation')");}
+}
