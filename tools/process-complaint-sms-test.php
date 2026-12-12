@@ -31,7 +31,9 @@ try{
      $j=json_decode($response,true);$err=$j['ErrorCode']??null;
      if((string)$err==='000'){$status='Accepted';$code='000';}
      elseif(is_scalar($err)&&preg_match('/^[0-9]{1,8}$/D',(string)$err)){$status='Failed';$code='PROVIDER_'.(string)$err;}
-     $mid=$j['MessageId']??$j['MessageID']??null;
+     // The legacy pushsms response nests IDs under MessageData/MessageParts.
+     // Keep the first segment ID for manual reconciliation (not proof of delivery).
+     $mid=$j['MessageId']??$j['MessageID']??$j['MessageData'][0]['MessageParts'][0]['MessageId']??$j['MessageData'][0]['MessageId']??null;
      if(is_scalar($mid)&&preg_match('/^[A-Za-z0-9_-]{1,100}$/D',(string)$mid))$messageId=(string)$mid;
     }
    }
