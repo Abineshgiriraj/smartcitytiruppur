@@ -14,7 +14,8 @@ function scsms_live_test_target():bool{
  $root=strtolower(str_replace('\\','/',(string)realpath(__DIR__.'/..')));
  return $root==='d:/xampp/htdocs/smartcitytiruppur'
   &&strtoupper((string)gethostname())==='ICCCSERVER1'
-  &&defined('APP_ENV')&&APP_ENV==='production'
+  // The deployed ICCCSERVER1 config currently says local; do not change global APP_ENV for SMS.
+  &&defined('APP_ENV')&&in_array(APP_ENV,['local','production'],true)
   &&defined('DB_HOST')&&in_array(DB_HOST,['127.0.0.1','localhost'],true)
   &&defined('DB_NAME')&&DB_NAME==='smartcitytiruppur';
 }
