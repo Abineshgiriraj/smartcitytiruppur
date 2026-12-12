@@ -4,11 +4,11 @@ if(PHP_SAPI!=='cli'){http_response_code(403);exit;}
 require_once __DIR__.'/../includes/bootstrap.php';
 require_once __DIR__.'/../includes/complaint-sms.php';
 try{
-    if(!scsms_local_target())throw new RuntimeException('LOCAL test target guard failed.');
+    if(!scsms_test_target())throw new RuntimeException('SMS test target guard failed.');
     if(PHP_VERSION_ID<80000)throw new RuntimeException('PHP 8 or later required.');
     $pdo=db();
-    if((string)$pdo->query('SELECT DATABASE()')->fetchColumn()!=='smartcitytiruppur'||strtoupper((string)$pdo->query('SELECT @@hostname')->fetchColumn())==='ICCCSERVER1')throw new RuntimeException('Wrong database target.');
-    echo "LOCAL database guard: OK\n";
+    if(!scsms_database_target($pdo))throw new RuntimeException('Wrong database target.');
+    echo (scsms_live_test_target()?"LIVE TEST":"LOCAL")." database guard: OK\n";
     $cfg=scsms_config();
     echo "SMS mode: ".$cfg['mode']."\n";
     echo "PHP cURL: ".(function_exists('curl_init')?'OK':'MISSING')."\n";
@@ -30,11 +30,11 @@ try{
         }
         echo $kind.": ".$message."\n";
     }
-    if($cfg['mode']==='off')throw new RuntimeException('Create the external test.json in simulate mode first.');
+    if($cfg['mode']==='off')throw new RuntimeException('Create the external SMS configuration in simulate mode first.');
     if(!$ready)echo "Real sending blocked for any event with incomplete configuration.\n";
     if($cfg['mode']==='test'&&(!$ready||!function_exists('curl_init')))throw new RuntimeException('Complete test configuration and enable cURL before sending.');
     echo "Preflight passed locally; provider approval and handset delivery are not verified. No SMS sent.\n";
 }catch(Throwable $e){
-    fwrite(STDERR,"Preflight failed. Check local target, database migration, PHP cURL, and private test configuration. No SMS sent.\n");
+    fwrite(STDERR,"Preflight failed. Check SMS test target, database migration, PHP cURL, and private test configuration. No SMS sent.\n");
     exit(1);
 }

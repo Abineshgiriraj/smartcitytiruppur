@@ -4,9 +4,9 @@ if(PHP_SAPI!=='cli'){http_response_code(403);exit;}
 require_once __DIR__.'/../includes/bootstrap.php';
 require_once __DIR__.'/../includes/complaint-sms.php';
 try{
- if(!scsms_local_target())throw new RuntimeException('LOCAL project only.');
+ if(!scsms_test_target())throw new RuntimeException('Authorized SMS test project only.');
  $cfg=scsms_config();$pdo=db();
- if((string)$pdo->query('SELECT DATABASE()')->fetchColumn()!=='smartcitytiruppur'||strtoupper((string)$pdo->query('SELECT @@hostname')->fetchColumn())==='ICCCSERVER1')throw new RuntimeException('Wrong database.');
+ if(!scsms_database_target($pdo))throw new RuntimeException('Wrong database.');
  $send=in_array('--send',$argv,true);$simulate=in_array('--simulate',$argv,true);
  if($send&&$simulate)throw new RuntimeException('Choose one mode.');
  if($send&&($cfg['mode']??'')!=='test')throw new RuntimeException('Test mode not enabled.');

@@ -10,12 +10,29 @@ function scsms_local_target():bool{
   &&defined('DB_HOST')&&in_array(DB_HOST,['127.0.0.1','localhost'],true)
   &&defined('DB_NAME')&&DB_NAME==='smartcitytiruppur';
 }
+function scsms_live_test_target():bool{
+ $root=strtolower(str_replace('\\','/',(string)realpath(__DIR__.'/..')));
+ return $root==='d:/xampp/htdocs/smartcitytiruppur'
+  &&strtoupper((string)gethostname())==='ICCCSERVER1'
+  &&defined('APP_ENV')&&APP_ENV==='production'
+  &&defined('DB_HOST')&&in_array(DB_HOST,['127.0.0.1','localhost'],true)
+  &&defined('DB_NAME')&&DB_NAME==='smartcitytiruppur';
+}
+function scsms_test_target():bool{return scsms_local_target()||scsms_live_test_target();}
+function scsms_database_target(PDO $pdo):bool{
+ if(!scsms_test_target()||(string)$pdo->query('SELECT DATABASE()')->fetchColumn()!=='smartcitytiruppur')return false;
+ $host=strtoupper((string)$pdo->query('SELECT @@hostname')->fetchColumn());
+ return scsms_live_test_target()?$host==='ICCCSERVER1':$host!=='ICCCSERVER1';
+}
 function scsms_config():array{
- if(!scsms_local_target())return ['mode'=>'off'];
- $file='D:/SmartCity_SMS/test.json';
+ if(!scsms_test_target())return ['mode'=>'off'];
+ $live=scsms_live_test_target();
+ $file=$live?'D:/SmartCity_SMS/live-test.json':'D:/SmartCity_SMS/test.json';
  if(!is_file($file)||!is_readable($file)||filesize($file)>16384)return ['mode'=>'off'];
  $cfg=json_decode((string)file_get_contents($file),true);
- return is_array($cfg)&&in_array($cfg['mode']??'', ['simulate','test'],true)?$cfg:['mode'=>'off'];
+ if(!is_array($cfg)||!in_array($cfg['mode']??'', ['simulate','test'],true))return ['mode'=>'off'];
+ if($live&&($cfg['allow_live_test']??false)!==true)return ['mode'=>'off'];
+ return $cfg;
 }
 function scsms_mobile($value):string{
  $n=preg_replace('/[\s()+-]+/','',(string)$value);
@@ -64,6 +81,7 @@ function scsms_capture(PDO $pdo,int $id,string $event,int $stage,int $officer):v
   $q=$pdo->prepare('SELECT c.reference_no,c.mobile_no,c.assigned_officer_id,c.is_deleted,cc.category_name FROM complaints c JOIN complaint_categories cc ON cc.id=c.category_id WHERE c.id=?');
   $q->execute([$id]);$c=$q->fetch(PDO::FETCH_ASSOC);
   if(!$c||(int)$c['is_deleted']!==0||$officer<1||(int)$c['assigned_officer_id']!==$officer||scsms_mobile($c['mobile_no'])!==scsms_test_number())return;
+  if(!scsms_database_target($pdo))return;
   if($event==='registration'&&$stage===1)$kinds=['public','allocation'];
   elseif($event==='escalation'&&$stage>=2&&$stage<=6){
    // Existing complaints never become enrolled merely because a worker runs.
@@ -87,8 +105,8 @@ function scsms_capture(PDO $pdo,int $id,string $event,int $stage,int $officer):v
  }
 }
 function scsms_logs(PDO $pdo,int $id):?array{
- if(!scsms_local_target())return null;
- try{$q=$pdo->prepare('SELECT recipient_type,event_type,stage_no,destination,message,status,result_code,created_at FROM complaint_sms_test_queue WHERE complaint_id=? ORDER BY id');$q->execute([$id]);return $q->fetchAll(PDO::FETCH_ASSOC);}catch(Throwable $e){return null;}
+ if(!scsms_test_target()||scsms_config()['mode']==='off')return null;
+ try{if(!scsms_database_target($pdo))return null;$q=$pdo->prepare('SELECT recipient_type,event_type,stage_no,destination,message,status,result_code,created_at FROM complaint_sms_test_queue WHERE complaint_id=? ORDER BY id');$q->execute([$id]);return $q->fetchAll(PDO::FETCH_ASSOC);}catch(Throwable $e){return null;}
 }
 // Recovered from the existing PGP controller; its two known templates are English.
 function scsms_known_entity_id():string{return '1001821773487954916';}

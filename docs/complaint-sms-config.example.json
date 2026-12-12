@@ -13,5 +13,6 @@
     "public": "Your Complaint refno {#var#} has been forwarded to {#var#}. If not resolved please contact. Tiruppur City Municipal Corporation TCMC",
     "allocation": "A new complaint with refno {#var#} has been assigned to you regarding {#var#}. Contact number {#var#} - Tiruppur City Municipal Corporation TCMC",
     "escalation": "A new complaint with refno {#var#} has been assigned to you regarding {#var#}. Contact number {#var#} - Tiruppur City Municipal Corporation TCMC"
-  }
+  },
+  "allow_live_test": false
 }
