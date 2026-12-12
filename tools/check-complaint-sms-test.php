@@ -15,8 +15,8 @@ try{
     $rows=$pdo->query('SELECT status,COUNT(*) AS total FROM complaint_sms_test_queue GROUP BY status ORDER BY status')->fetchAll(PDO::FETCH_ASSOC);
     echo "Queue table: OK\n";
     foreach($rows as $row)echo $row['status'].': '.$row['total']."\n";
-    $category=scsms_tamil_category('New Road',scsms_dictionary());
-    if($category!=='புதிய சாலை')throw new RuntimeException('New Road Tamil translation check failed.');
+    $category=scsms_english_category('New Road');
+    if($category!=='New Road')throw new RuntimeException('English category check failed.');
     $ready=true;
     echo "Provider endpoint: ".scsms_api_endpoint()."\n";
     foreach(['public','allocation','escalation'] as $kind){

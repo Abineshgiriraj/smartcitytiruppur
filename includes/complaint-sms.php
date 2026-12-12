@@ -35,7 +35,7 @@ function scsms_dictionary():array{
  }
  return $data;
 }
-function scsms_message(string $kind,string $ref,?string $category):?string{
+function scsms_tamil_message(string $kind,string $ref,?string $category):?string{
  if(!preg_match('/^[A-Za-z0-9-]{1,40}$/D',$ref))return null;
  $phone=scsms_test_number();$footer=' - திருப்பூர் மாநகராட்சி';
  if($kind==='public')return "உங்கள் புகார் எண் {$ref} இந்த {$phone} க்கு அனுப்பப்பட்டது. தீர்க்கப்படாவிட்டால் தொடர்பு கொள்ளவும்.".$footer;
@@ -43,6 +43,17 @@ function scsms_message(string $kind,string $ref,?string $category):?string{
  if($kind==='allocation')return "{$category} தொடர்பான புகார் எண் {$ref} தங்களுக்கு ஒதுக்கப்பட்டுள்ளது. புகார்தாரரின் தொடர்பு எண்: {$phone}.".$footer;
  if($kind==='escalation')return "{$category} தொடர்பான புகார் எண் {$ref} தீர்க்கப்படாததால் தங்களுக்கு மேல்நடவடிக்கைக்காக ஒதுக்கப்பட்டுள்ளது. புகார்தாரரின் தொடர்பு எண்: {$phone}.".$footer;
  return null;
+}
+function scsms_english_category(string $category):?string{
+ $category=trim($category);
+ return preg_match('~^[A-Za-z0-9][A-Za-z0-9 ,().&/\-]{0,79}$~D',$category)?$category:null;
+}
+function scsms_message(string $kind,string $ref,?string $category):?string{
+ if(!preg_match('/^[A-Za-z0-9-]{1,40}$/D',$ref))return null;
+ $phone=scsms_test_number();
+ if($kind==='public')return "Your Complaint refno {$ref} has been forwarded to {$phone}. If not resolved please contact. Tiruppur City Municipal Corporation TCMC";
+ if(!in_array($kind,['allocation','escalation'],true)||$category===null||scsms_english_category($category)!==$category)return null;
+ return "A new complaint with refno {$ref} has been assigned to you regarding {$category}. Contact number {$phone} - Tiruppur City Municipal Corporation TCMC";
 }
 function scsms_capture(PDO $pdo,int $id,string $event,int $stage,int $officer):void{
  $cfg=scsms_config();if($cfg['mode']==='off')return;
@@ -59,11 +70,11 @@ function scsms_capture(PDO $pdo,int $id,string $event,int $stage,int $officer):v
    $q=$pdo->prepare("SELECT COUNT(*) FROM complaint_sms_test_queue WHERE complaint_id=? AND event_type='public' AND stage_no=1");$q->execute([$id]);if(!(int)$q->fetchColumn())return;
    $kinds=['escalation'];
   }else return;
-  $category=scsms_tamil_category((string)$c['category_name'],scsms_dictionary());
+  $category=scsms_english_category((string)$c['category_name']);
   $ins=$pdo->prepare('INSERT INTO complaint_sms_test_queue(complaint_id,officer_id,recipient_type,event_type,stage_no,destination,message,status,result_code) VALUES(?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE id=id');
   foreach($kinds as $kind){
    $msg=scsms_message($kind,(string)$c['reference_no'],$category);
-   $ins->execute([$id,$officer,$kind==='public'?'Public':'Officer',$kind,$stage,scsms_test_number(),$msg??'', $msg===null?'Blocked':'Queued',$msg===null?'MISSING_TAMIL_CATEGORY_OR_INVALID_REFERENCE':null]);
+   $ins->execute([$id,$officer,$kind==='public'?'Public':'Officer',$kind,$stage,scsms_test_number(),$msg??'', $msg===null?'Blocked':'Queued',$msg===null?'INVALID_ENGLISH_CATEGORY_OR_REFERENCE':null]);
   }
  }catch(Throwable $ex){
   // Missing migration or queue failure must not break registration/escalation.
@@ -86,28 +97,28 @@ function scsms_api_endpoint():string{return 'https://cloud.smsindiahub.in/api/mt
 function scsms_configuration_issues(array $cfg,string $kind):array{
  $issues=[];
  if(!is_string($cfg['api_key']??null)||trim($cfg['api_key'])==='')$issues[]='API_KEY_MISSING';
- if(!preg_match('/^[A-Z]{6}$/D',(string)($cfg['sender_id']??'')))$issues[]='SENDER_ID_INVALID';
- if(!preg_match('/^[0-9]{10,25}$/D',(string)($cfg['entity_id']??'')))$issues[]='ENTITY_ID_MISSING_OR_INVALID';
- $id=$cfg['template_ids'][$kind]??'';
- if(!is_string($id)||!preg_match('/^[0-9]{10,25}$/D',$id))$issues[]='TAMIL_TEMPLATE_ID_MISSING_OR_INVALID';
- elseif(in_array($id,scsms_known_english_templates(),true))$issues[]='LEGACY_ENGLISH_TEMPLATE_NOT_ALLOWED';
- if(($cfg['approved_texts'][$kind]??null)!==scsms_template($kind))$issues[]='TAMIL_TEMPLATE_TEXT_MISMATCH';
+ if(($cfg['sender_id']??'')!=='PGTSCL')$issues[]='SENDER_ID_MISMATCH';
+ if(($cfg['entity_id']??'')!==scsms_known_entity_id())$issues[]='ENTITY_ID_MISMATCH';
+ if(!in_array($kind,['public','allocation','escalation'],true))return ['UNKNOWN_EVENT'];
+ if(($cfg['template_ids'][$kind]??'')!==scsms_known_english_templates()[$kind==='public'?0:1])$issues[]='ENGLISH_TEMPLATE_ID_MISMATCH';
+ if(($cfg['approved_texts'][$kind]??null)!==scsms_template($kind))$issues[]='ENGLISH_TEMPLATE_TEXT_MISMATCH';
+ if(($cfg['language']??'')!=='en')$issues[]='ENGLISH_CONFIG_REQUIRED';
  return $issues;
 }
 function scsms_api_parameters(array $cfg,array $row):array{
  if(($cfg['mode']??'')!=='test'||($row['destination']??'')!==scsms_test_number())throw new RuntimeException('Test destination guard failed.');
  $kind=$row['event_type']??'';
- $id=$cfg['template_ids'][$kind]??'';
  $issues=scsms_configuration_issues($cfg,$kind);
  if($issues)throw new RuntimeException(implode(', ',$issues));
- if(!is_string($row['message']??null)||!preg_match('/[\x{0B80}-\x{0BFF}]/u',$row['message']))throw new RuntimeException('Tamil message required.');
- // Current REST endpoint, not the legacy pushsms.aspx parameter convention.
- return ['APIKey'=>trim($cfg['api_key']),'senderid'=>$cfg['sender_id'],'channel'=>'Trans','DCS'=>8,'flashsms'=>0,'number'=>'91'.scsms_test_number(),'text'=>$row['message'],'DLTTemplateId'=>$id,'PEId'=>$cfg['entity_id']];
+ $msg=$row['message']??null;
+ if(!is_string($msg)||!preg_match('/^[\x20-\x7E]+$/D',$msg))throw new RuntimeException('English message required; prepare existing Tamil queue first.');
+ $pattern=str_replace(preg_quote('{#var#}','~'),'(.+?)',preg_quote(scsms_template($kind),'~'));
+ if(!preg_match('~^'.$pattern.'$~D',$msg,$vars)||scsms_message($kind,$vars[1],$kind==='public'?null:$vars[2])!==$msg)throw new RuntimeException('Queued message does not match expected English template or test contact.');
+ return ['APIKey'=>trim($cfg['api_key']),'senderid'=>$cfg['sender_id'],'channel'=>'Trans','DCS'=>0,'flashsms'=>0,'number'=>'91'.scsms_test_number(),'text'=>$msg,'DLTTemplateId'=>$cfg['template_ids'][$kind],'PEId'=>$cfg['entity_id']];
 }
 function scsms_template(string $kind):string{
  return match($kind){
- 'public'=>'உங்கள் புகார் எண் {#var#} இந்த {#var#} க்கு அனுப்பப்பட்டது. தீர்க்கப்படாவிட்டால் தொடர்பு கொள்ளவும். - திருப்பூர் மாநகராட்சி',
- 'allocation'=>'{#var#} தொடர்பான புகார் எண் {#var#} தங்களுக்கு ஒதுக்கப்பட்டுள்ளது. புகார்தாரரின் தொடர்பு எண்: {#var#}. - திருப்பூர் மாநகராட்சி',
- 'escalation'=>'{#var#} தொடர்பான புகார் எண் {#var#} தீர்க்கப்படாததால் தங்களுக்கு மேல்நடவடிக்கைக்காக ஒதுக்கப்பட்டுள்ளது. புகார்தாரரின் தொடர்பு எண்: {#var#}. - திருப்பூர் மாநகராட்சி',
+ 'public'=>'Your Complaint refno {#var#} has been forwarded to {#var#}. If not resolved please contact. Tiruppur City Municipal Corporation TCMC',
+ 'allocation','escalation'=>'A new complaint with refno {#var#} has been assigned to you regarding {#var#}. Contact number {#var#} - Tiruppur City Municipal Corporation TCMC',
  default=>throw new RuntimeException('Unknown template')};
 }

@@ -1,16 +1,17 @@
 {
   "mode": "simulate",
+  "language": "en",
   "api_key": "",
   "sender_id": "PGTSCL",
   "entity_id": "1001821773487954916",
   "template_ids": {
-    "public": "",
-    "allocation": "",
-    "escalation": ""
+    "public": "1007157894429878024",
+    "allocation": "1007318363221524065",
+    "escalation": "1007318363221524065"
   },
   "approved_texts": {
-    "public": "உங்கள் புகார் எண் {#var#} இந்த {#var#} க்கு அனுப்பப்பட்டது. தீர்க்கப்படாவிட்டால் தொடர்பு கொள்ளவும். - திருப்பூர் மாநகராட்சி",
-    "allocation": "{#var#} தொடர்பான புகார் எண் {#var#} தங்களுக்கு ஒதுக்கப்பட்டுள்ளது. புகார்தாரரின் தொடர்பு எண்: {#var#}. - திருப்பூர் மாநகராட்சி",
-    "escalation": "{#var#} தொடர்பான புகார் எண் {#var#} தீர்க்கப்படாததால் தங்களுக்கு மேல்நடவடிக்கைக்காக ஒதுக்கப்பட்டுள்ளது. புகார்தாரரின் தொடர்பு எண்: {#var#}. - திருப்பூர் மாநகராட்சி"
+    "public": "Your Complaint refno {#var#} has been forwarded to {#var#}. If not resolved please contact. Tiruppur City Municipal Corporation TCMC",
+    "allocation": "A new complaint with refno {#var#} has been assigned to you regarding {#var#}. Contact number {#var#} - Tiruppur City Municipal Corporation TCMC",
+    "escalation": "A new complaint with refno {#var#} has been assigned to you regarding {#var#}. Contact number {#var#} - Tiruppur City Municipal Corporation TCMC"
   }
 }
