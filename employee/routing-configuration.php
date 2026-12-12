@@ -42,7 +42,7 @@ if($download!==''){
  http_response_code(400);exit('Unsupported download.');
 }
 $error='';$comparison=null;$comparisonSummary=[];$impact=null;$impactError='';
-$activationOptions=[];$activationPlan=null;$activationToken='';$activationRef='';$activationError='';$activationSelectedKeys=[];
+$activationOptions=[];$activationPlan=null;$activationToken='';$activationRef='';$activationError='';$activationSelectedKeys=[];$liveExportToken='';
 $canPreview=$canEdit&&$user['role']==='Super Admin'&&can_manage_all_complaints($user)&&can_access_permission($user,'complaints.view')&&can_access_permission($user,'complaints.update')&&role_feature_allowed($user,'complaints')&&role_feature_allowed($user,'detail');
 $canActivate=$canPreview&&igc_apply_local();
 $activationReady=$canActivate&&igc_apply_ready($pdo);
@@ -53,14 +53,20 @@ if(($_SERVER['REQUEST_METHOD']??'GET')==='POST'){
  require_permission('masters.manage');if(!$canEdit)role_feature_deny();verify_csrf();
  try{
   $action=$_POST['source_type']??'';
-  if($comparisonOnly&&!in_array($action,['compare_iccc','validate_iccc_activation'],true))throw new RuntimeException('Production preview-only mode: no configuration changes or drafts may be saved.');
-  if(in_array($action,['validate_iccc_activation','apply_iccc_activation'],true)){
+  if($comparisonOnly&&!in_array($action,['compare_iccc','validate_iccc_activation','export_iccc_preview'],true))throw new RuntimeException('Production preview-only mode: no configuration changes or drafts may be saved.');
+  if($action==='export_iccc_preview'){
+   if(!$comparisonOnly||!$canPreview||!igc_live_target($pdo))role_feature_deny();
+   $export=$_SESSION['igc_live_preview']??null;
+   if(!$export||$export['actor']!==(int)$user['id']||$export['expires']<time()||!hash_equals($export['token'],(string)($_POST['export_token']??'')))throw new RuntimeException('Preview expired. Validate again.');
+   header('Content-Type: application/json; charset=utf-8');header('Content-Disposition: attachment; filename="ICCC_LIVE_Reviewed_Preview.json"');
+   echo json_encode($export['package'],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_PRETTY_PRINT);exit;
+  }elseif(in_array($action,['validate_iccc_activation','apply_iccc_activation'],true)){
    if(!$canPreview||($action==='apply_iccc_activation'&&!$activationReady)||(!$comparisonOnly&&!$activationReady))throw new RuntimeException('Configuration preview or local activation permission unavailable.');
    $saved=$_SESSION['igc_activation_options']??null;
    if(!$saved||$saved['actor']!==(int)$user['id']||$saved['expires']<time())throw new RuntimeException('Comparison expired. Upload again.');
    $activationOptions=$saved['options'];
    if($action==='validate_iccc_activation'){
-    unset($_SESSION['igc_activation_plan']);
+    unset($_SESSION['igc_activation_plan'],$_SESSION['igc_live_preview']);
     if(!$comparisonOnly&&($_POST['verified']??'')!=='1')throw new RuntimeException('Confirm identity, category and official ward authority.');
     $activationRef=trim((string)($_POST['activation_reference']??''));
     if(!$comparisonOnly&&(mb_strlen($activationRef)<8||mb_strlen($activationRef)>255))throw new RuntimeException('Enter an order reference (8–255 characters).');
@@ -68,6 +74,10 @@ if(($_SERVER['REQUEST_METHOD']??'GET')==='POST'){
     $slots=igc_select_slots($activationOptions,$activationSelectedKeys);
     $pdo->exec('START TRANSACTION READ ONLY');
     try{$activationPlan=igc_activation_plan($pdo,$slots);}finally{$pdo->exec('ROLLBACK');}
+    if($comparisonOnly&&!$activationPlan['blocked']&&$activationPlan['rules']&&igc_live_target($pdo)){
+     $liveExportToken=bin2hex(random_bytes(24));
+     $_SESSION['igc_live_preview']=['actor'=>(int)$user['id'],'expires'=>time()+1800,'token'=>$liveExportToken,'package'=>igc_preview_package($slots,$activationPlan,(int)$user['id'])];
+    }
     if($activationReady&&!$activationPlan['blocked']&&$activationPlan['rules']){
      $activationToken=bin2hex(random_bytes(24));
      $_SESSION['igc_activation_plan']=['actor'=>(int)$user['id'],'expires'=>time()+600,'token'=>$activationToken,'slots'=>$slots,'fingerprint'=>igc_activation_fingerprint($activationPlan),'reference'=>$activationRef];
@@ -81,7 +91,7 @@ if(($_SERVER['REQUEST_METHOD']??'GET')==='POST'){
     redirect('employee/routing-configuration.php?activation='.$batch);
    }
   }elseif($action==='compare_iccc'){
-   unset($_SESSION['igc_activation_options'],$_SESSION['igc_activation_plan']);
+   unset($_SESSION['igc_activation_options'],$_SESSION['igc_activation_plan'],$_SESSION['igc_live_preview']);
    $comparison=igc_compare($pdo,igc_from_uploads());$comparisonSummary=igc_summary($comparison);
    if(can_manage_all_complaints($user)&&can_access_permission($user,'complaints.view')&&role_feature_allowed($user,'complaints')&&role_feature_allowed($user,'detail')){
     try{$impact=igc_pending_impact($pdo,$comparison);}

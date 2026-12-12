@@ -18,5 +18,11 @@ foreach(['{}','[1]',json_encode(array_fill(0,3001,'x')),'not-json','[]'] as $inv
 }
 $bad=false;try{igc_select_slots($many,array_merge($keys,['key-1']));}catch(RuntimeException $e){$bad=true;}chk($bad,'Over-limit selection rejected');
 $bad=false;try{igc_select_slots($many,['key-1','key-1']);}catch(RuntimeException $e){$bad=true;}chk($bad,'Repeated slot rejected');
-chk(!igc_apply_local(),'CLI cannot activate');
+chk(!igc_apply_local(),'CLI cannot activate through local browser guard');
+$fixtureSlot=['department_id'=>1,'category_id'=>2,'zone_id'=>3,'ward_id'=>4,'new_officer_id'=>5,'department_name'=>'Works','category_name'=>'Road','zone_no'=>'Zone 3','ward_no'=>'Ward 4','name'=>'Officer','designation'=>'AE','source_row'=>0,'department_provisional'=>false];
+$fixturePlan=['rules'=>[$fixtureSlot],'items'=>[],'higher'=>[],'blocked'=>[]];
+$package=igc_preview_package([$fixtureSlot],$fixturePlan,1);
+chk(igc_read_preview_package($package)['slots']===[$fixtureSlot],'Reviewed plan package roundtrip');
+$bad=false;$altered=$package;$altered['plan']['rules']=[];try{igc_read_preview_package($altered);}catch(RuntimeException $e){$bad=true;}chk($bad,'Altered package plan rejected');
+$bad=false;$altered=$package;$altered['slots'][]=$fixtureSlot;try{igc_read_preview_package($altered);}catch(RuntimeException $e){$bad=true;}chk($bad,'Duplicate package slot rejected');
 echo "PASS: activation selection and scope guards. Database integration and concurrency tests required.\n";
