@@ -13,10 +13,11 @@ if(!isset($impact)||$impact===null){
  <div class="col-md-4"><div class="border rounded p-2"><div class="small text-muted">Distinct potentially affected pending complaints</div><div class="h4" id="igc-impact-count">0</div></div></div>
  <div class="col-md-4"><div class="border rounded p-2"><div class="small text-muted">Complaints modified</div><div class="h4">0</div></div></div>
  </div>
+ <div class="d-flex flex-wrap gap-3 mb-2" aria-label="Selected complaints by recorded stage"><?php for($stage=1;$stage<=6;$stage++):?><span class="border rounded px-2 py-1">L<?=$stage?>: <strong data-stage-count="<?=$stage?>">0</strong></span><?php endfor;?><span class="border rounded px-2 py-1">Other: <strong data-stage-count="other">0</strong></span></div>
  <p class="small text-muted">Preview covers missing ward mappings within current mapped departments (explicit sheet department narrows the scope when available), and currently owned complaints in other existing wards. Blank sheet departments use current mappings only as a provisional review scope. Other wards are not automatic removal instructions. Department mismatches and unresolved identities require separate review. Counts are not confirmed transfer counts.</p>
  <div class="table-responsive"><table class="table table-sm table-bordered" id="igc-impact-table"><thead><tr><th>Complaint</th><th>Department / category</th><th>Zone / ward</th><th>Current officer</th><th>Recorded stage</th><th>Registered / deadline</th><th>Candidate responsibility — review only</th></tr></thead><tbody>
  <?php foreach($impact['cases'] as $c):?>
- <tr hidden data-scope="<?=e(implode(' ',array_keys($c['matches'])))?>">
+ <tr hidden data-stage="<?=(int)$c['stage_no']?>" data-scope="<?=e(implode(' ',array_keys($c['matches'])))?>">
  <td><?=e((string)$c['reference_no'])?><div class="small">#<?=(int)$c['id']?> · <?=e((string)$c['status'])?></div></td>
  <td><?=e($c['department_name'])?><div><?=e($c['category_name'])?></div></td><td><?=e($c['zone_no'].' / '.$c['ward_no'])?></td>
  <td><?=e($c['officer_name']??'Unassigned')?><?php if($c['assigned_officer_id']):?> #<?=(int)$c['assigned_officer_id']?><?php endif;?></td>
@@ -32,12 +33,13 @@ if(!isset($impact)||$impact===null){
 (function(){
  const root=document.getElementById('igc-impact'),checks=Array.from(document.querySelectorAll('.igc-impact-select')),rows=Array.from(root.querySelectorAll('#igc-impact-table tbody tr'));
  function refresh(){
-  const selected=new Set(checks.filter(x=>x.checked).map(x=>x.value));let n=0;
+  const selected=new Set(checks.filter(x=>x.checked).map(x=>x.value));let n=0;const stages={1:0,2:0,3:0,4:0,5:0,6:0,other:0};
   rows.forEach(row=>{
-   const match=row.dataset.scope.split(' ').some(x=>selected.has(x));row.hidden=!match;if(match)n++;
+   const match=row.dataset.scope.split(' ').some(x=>selected.has(x));row.hidden=!match;if(match){n++;const k=row.dataset.stage;stages[Object.prototype.hasOwnProperty.call(stages,k)?k:'other']++;}
    row.querySelectorAll('[data-review-scope]').forEach(x=>x.hidden=!selected.has(x.dataset.reviewScope));
   });
   root.querySelector('#igc-impact-selected').textContent=selected.size;root.querySelector('#igc-impact-count').textContent=n;
+  root.querySelectorAll('[data-stage-count]').forEach(el=>el.textContent=stages[el.dataset.stageCount]);
   root.querySelector('#igc-impact-status').textContent=selected.size?(n+' distinct pending complaints in selected review scopes. No transfers applied.'):'Select rows above to review potential impact.';
  }
  checks.forEach(x=>x.addEventListener('change',refresh));

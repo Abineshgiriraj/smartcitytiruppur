@@ -43,7 +43,8 @@ if($download!==''){
 }
 $error='';$comparison=null;$comparisonSummary=[];$impact=null;$impactError='';
 $activationOptions=[];$activationPlan=null;$activationToken='';$activationRef='';$activationError='';$activationSelectedKeys=[];
-$canActivate=$canEdit&&$user['role']==='Super Admin'&&can_manage_all_complaints($user)&&can_access_permission($user,'complaints.view')&&can_access_permission($user,'complaints.update')&&role_feature_allowed($user,'complaints')&&role_feature_allowed($user,'detail')&&igc_apply_local();
+$canPreview=$canEdit&&$user['role']==='Super Admin'&&can_manage_all_complaints($user)&&can_access_permission($user,'complaints.view')&&can_access_permission($user,'complaints.update')&&role_feature_allowed($user,'complaints')&&role_feature_allowed($user,'detail');
+$canActivate=$canPreview&&igc_apply_local();
 $activationReady=$canActivate&&igc_apply_ready($pdo);
 // Production rollout is comparison-only until concurrency-safe activation is reviewed.
 $comparisonOnly=!igc_apply_local();
@@ -52,22 +53,22 @@ if(($_SERVER['REQUEST_METHOD']??'GET')==='POST'){
  require_permission('masters.manage');if(!$canEdit)role_feature_deny();verify_csrf();
  try{
   $action=$_POST['source_type']??'';
-  if($comparisonOnly&&$action!=='compare_iccc')throw new RuntimeException('Production comparison-only mode: no configuration changes or drafts may be saved.');
+  if($comparisonOnly&&!in_array($action,['compare_iccc','validate_iccc_activation'],true))throw new RuntimeException('Production preview-only mode: no configuration changes or drafts may be saved.');
   if(in_array($action,['validate_iccc_activation','apply_iccc_activation'],true)){
-   if(!$activationReady)throw new RuntimeException('Local activation permission or migration unavailable.');
+   if(!$canPreview||($action==='apply_iccc_activation'&&!$activationReady)||(!$comparisonOnly&&!$activationReady))throw new RuntimeException('Configuration preview or local activation permission unavailable.');
    $saved=$_SESSION['igc_activation_options']??null;
    if(!$saved||$saved['actor']!==(int)$user['id']||$saved['expires']<time())throw new RuntimeException('Comparison expired. Upload again.');
    $activationOptions=$saved['options'];
    if($action==='validate_iccc_activation'){
     unset($_SESSION['igc_activation_plan']);
-    if(($_POST['verified']??'')!=='1')throw new RuntimeException('Confirm identity, category and official ward authority.');
+    if(!$comparisonOnly&&($_POST['verified']??'')!=='1')throw new RuntimeException('Confirm identity, category and official ward authority.');
     $activationRef=trim((string)($_POST['activation_reference']??''));
-    if(mb_strlen($activationRef)<8||mb_strlen($activationRef)>255)throw new RuntimeException('Enter an order reference (8–255 characters).');
+    if(!$comparisonOnly&&(mb_strlen($activationRef)<8||mb_strlen($activationRef)>255))throw new RuntimeException('Enter an order reference (8–255 characters).');
     $activationSelectedKeys=igc_decode_selection($_POST['slot_keys_json']??null);
     $slots=igc_select_slots($activationOptions,$activationSelectedKeys);
     $pdo->exec('START TRANSACTION READ ONLY');
     try{$activationPlan=igc_activation_plan($pdo,$slots);}finally{$pdo->exec('ROLLBACK');}
-    if(!$activationPlan['blocked']&&$activationPlan['rules']){
+    if($activationReady&&!$activationPlan['blocked']&&$activationPlan['rules']){
      $activationToken=bin2hex(random_bytes(24));
      $_SESSION['igc_activation_plan']=['actor'=>(int)$user['id'],'expires'=>time()+600,'token'=>$activationToken,'slots'=>$slots,'fingerprint'=>igc_activation_fingerprint($activationPlan),'reference'=>$activationRef];
     }
@@ -86,9 +87,10 @@ if(($_SERVER['REQUEST_METHOD']??'GET')==='POST'){
     try{$impact=igc_pending_impact($pdo,$comparison);}
     catch(Throwable $impactException){log_message('ICCC impact preview failed: '.$impactException->getMessage());$impactError=$impactException instanceof PDOException?'Pending impact could not be calculated from the database.':$impactException->getMessage();}
    }else $impactError='Citywide complaint-view permission is required for the pending impact preview.';
-   if($activationReady&&$impact!==null){
+   if($canPreview&&($comparisonOnly||$activationReady)&&$impact!==null){
     try{
-     $activationOptions=igc_slot_options($pdo,$impact['scopes']);
+     $pdo->exec('START TRANSACTION READ ONLY');
+     try{$activationOptions=igc_slot_options($pdo,$impact['scopes']);}finally{$pdo->exec('ROLLBACK');}
      $_SESSION['igc_activation_options']=['actor'=>(int)$user['id'],'expires'=>time()+1800,'options'=>$activationOptions];
     }catch(Throwable $err){log_message('ICCC activation options: '.$err->getMessage());$activationError='Exact rule options could not be prepared. No changes applied.';}
    }
