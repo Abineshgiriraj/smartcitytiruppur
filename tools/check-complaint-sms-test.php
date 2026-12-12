@@ -17,16 +17,22 @@ try{
     foreach($rows as $row)echo $row['status'].': '.$row['total']."\n";
     $category=scsms_tamil_category('New Road',scsms_dictionary());
     if($category!=='புதிய சாலை')throw new RuntimeException('New Road Tamil translation check failed.');
+    $ready=true;
+    echo "Provider endpoint: ".scsms_api_endpoint()."\n";
     foreach(['public','allocation','escalation'] as $kind){
         $message=scsms_message($kind,'41743',$category);
         if($message===null)throw new RuntimeException('Message generation failed.');
-        if($cfg['mode']==='test'){
+        $issues=scsms_configuration_issues($cfg,$kind);
+        echo $kind." configuration: ".($issues?implode(', ',$issues):'LOCALLY COMPLETE (provider approval unverified)')."\n";
+        if($issues)$ready=false;
+        if($cfg['mode']==='test'&&!$issues){
             scsms_api_parameters($cfg,['destination'=>scsms_test_number(),'event_type'=>$kind,'message'=>$message]);
         }
         echo $kind.": ".$message."\n";
     }
     if($cfg['mode']==='off')throw new RuntimeException('Create the external test.json in simulate mode first.');
-    if($cfg['mode']==='test'&&!function_exists('curl_init'))throw new RuntimeException('Enable cURL before sending.');
+    if(!$ready)echo "Real sending blocked for any event with incomplete configuration.\n";
+    if($cfg['mode']==='test'&&(!$ready||!function_exists('curl_init')))throw new RuntimeException('Complete test configuration and enable cURL before sending.');
     echo "Preflight passed locally; provider approval and handset delivery are not verified. No SMS sent.\n";
 }catch(Throwable $e){
     fwrite(STDERR,"Preflight failed. Check local target, database migration, PHP cURL, and private test configuration. No SMS sent.\n");

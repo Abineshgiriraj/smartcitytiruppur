@@ -18,18 +18,23 @@ try{
  try{
   foreach($rows as $row){
    if($row['destination']!==scsms_test_number())throw new RuntimeException('Unexpected destination. No send.');
+   if($send){
+    $issues=scsms_configuration_issues($cfg,$row['event_type']);
+    if($issues){fwrite(STDERR,'#'.$row['id'].' BLOCKED: '.implode(', ',$issues)."\n");throw new RuntimeException('SMS configuration incomplete.'); }
+   }
    $params=$send?scsms_api_parameters($cfg,$row):[];
    $q=$pdo->prepare("UPDATE complaint_sms_test_queue SET status='Processing' WHERE id=? AND status='Queued'");$q->execute([$row['id']]);if($q->rowCount()!==1)continue;
    $status='Unknown';$code='AMBIGUOUS_RESULT_NO_AUTO_RETRY';$messageId=null;
    if($simulate){$status='Simulated';$code='NO_NETWORK_REQUEST';}
    else{
     // Fixed HTTPS host; no redirects, TLS verification on. Never log URL or response body.
-    $ch=curl_init('https://cloud.smsindiahub.in/vendorsms/pushsms.aspx?'.http_build_query($params,'','&',PHP_QUERY_RFC3986));
+    $ch=curl_init(scsms_api_endpoint().'?'.http_build_query($params,'','&',PHP_QUERY_RFC3986));
     curl_setopt_array($ch,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_CONNECTTIMEOUT=>5,CURLOPT_TIMEOUT=>15,CURLOPT_FOLLOWLOCATION=>false,CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2]);
     $response=curl_exec($ch);$http=curl_getinfo($ch,CURLINFO_HTTP_CODE);curl_close($ch);
     if(is_string($response)&&$http>=200&&$http<300){
      $j=json_decode($response,true);$err=$j['ErrorCode']??null;
      if((string)$err==='000'){$status='Accepted';$code='000';}
+     elseif((string)$err==='006'&&is_string($j['ErrorMessage']??null)&&stripos($j['ErrorMessage'],'Invalid template text')!==false){$status='Failed';$code='PROVIDER_006_INVALID_TEMPLATE_TEXT';}
      elseif(is_scalar($err)&&preg_match('/^[0-9]{1,8}$/D',(string)$err)){$status='Failed';$code='PROVIDER_'.(string)$err;}
      // The legacy pushsms response nests IDs under MessageData/MessageParts.
      // Keep the first segment ID for manual reconciliation (not proof of delivery).
@@ -39,6 +44,8 @@ try{
    }
    $pdo->prepare('UPDATE complaint_sms_test_queue SET status=?,result_code=?,provider_message_id=?,processed_at=NOW() WHERE id=? AND status=\'Processing\'')->execute([$status,$code,$messageId,$row['id']]);
    echo "#{$row['id']} {$status} {$code}\n";
+   // Stop on any rejection or ambiguous result; leave remaining rows queued.
+   if($send&&$status!=='Accepted')break;
   }
  }finally{$pdo->query("SELECT RELEASE_LOCK('smartcity_sms_test_worker')");}
 }catch(Throwable $e){fwrite(STDERR,"SMS test stopped. Check local configuration and queue state. No automatic retry of Processing or Unknown rows.\n");exit(1);}
