@@ -45,11 +45,14 @@ $error='';$comparison=null;$comparisonSummary=[];$impact=null;$impactError='';
 $activationOptions=[];$activationPlan=null;$activationToken='';$activationRef='';$activationError='';$activationSelectedKeys=[];
 $canActivate=$canEdit&&$user['role']==='Super Admin'&&can_manage_all_complaints($user)&&can_access_permission($user,'complaints.view')&&can_access_permission($user,'complaints.update')&&role_feature_allowed($user,'complaints')&&role_feature_allowed($user,'detail')&&igc_apply_local();
 $activationReady=$canActivate&&igc_apply_ready($pdo);
+// Production rollout is comparison-only until concurrency-safe activation is reviewed.
+$comparisonOnly=!igc_apply_local();
 if(($_SERVER['REQUEST_METHOD']??'GET')==='POST'&&empty($_POST)&&empty($_FILES)&&(int)($_SERVER['CONTENT_LENGTH']??0)>0){http_response_code(413);exit('Upload exceeds PHP request size limit. Select fewer or smaller files.');}
 if(($_SERVER['REQUEST_METHOD']??'GET')==='POST'){
  require_permission('masters.manage');if(!$canEdit)role_feature_deny();verify_csrf();
  try{
   $action=$_POST['source_type']??'';
+  if($comparisonOnly&&$action!=='compare_iccc')throw new RuntimeException('Production comparison-only mode: no configuration changes or drafts may be saved.');
   if(in_array($action,['validate_iccc_activation','apply_iccc_activation'],true)){
    if(!$activationReady)throw new RuntimeException('Local activation permission or migration unavailable.');
    $saved=$_SESSION['igc_activation_options']??null;
@@ -127,17 +130,17 @@ if($ready){
 include __DIR__.'/../includes/employee-header.php';
 administration_workspace($user,'settings','routing-configuration.php','Officer & Escalation Configuration','Prepare validated future routing changes from one place.');
 ?>
-<div class="alert alert-warning"><strong>Local activation trial.</strong> The comparison and ordinary drafts are read-only or proposals. Verified exact Level 1 rule changes can be applied in the isolated local test environment only; no general officer mapping changes or higher-stage transfers.</div>
-<?php if(!$ready):?><div class="alert alert-danger">Draft tables are not installed. Apply database/migrations/2026_12_routing_configuration_drafts.sql to the local database only.</div><?php endif;?>
+<?php if($comparisonOnly):?><div class="alert alert-info"><strong>Live comparison only.</strong> Upload and compare against current responsibilities and preview potentially affected pending complaints. No officer mappings, routing rules, drafts or complaints can be changed from this page in this release.</div><?php else:?><div class="alert alert-warning"><strong>Local activation trial.</strong> The comparison and ordinary drafts are read-only or proposals. Verified exact Level 1 rule changes can be applied in the isolated local test environment only; no general officer mapping changes or higher-stage transfers.</div><?php endif;?>
+<?php if(!$ready&&!$comparisonOnly):?><div class="alert alert-danger">Draft tables are not installed. Apply database/migrations/2026_12_routing_configuration_drafts.sql to the local database only.</div><?php endif;?>
 <?php if($error!==''):?><div class="alert alert-danger"><?=e($error)?></div><?php endif;?>
 <?php if($canEdit):?>
-<?php $configTab=isset($_GET['draft'])||in_array($_POST['source_type']??'',['manual','upload'],true); ?>
+<?php $configTab=!$comparisonOnly&&(isset($_GET['draft'])||in_array($_POST['source_type']??'',['manual','upload'],true)); ?>
 <div class="card content-card p-3 mb-3">
  <div class="d-flex flex-wrap gap-2" role="group" aria-label="Configuration workflow">
   <button type="button" class="btn <?= $configTab?'btn-outline-primary':'btn-primary' ?>" id="rcd-tab-compare" aria-pressed="<?= $configTab?'false':'true' ?>" aria-controls="rcd-compare-pane">1. Upload &amp; compare</button>
-  <button type="button" class="btn <?= $configTab?'btn-primary':'btn-outline-primary' ?>" id="rcd-tab-config" aria-pressed="<?= $configTab?'true':'false' ?>" aria-controls="rcd-config-pane">2. Configuration drafts</button>
+  <button type="button" class="btn <?= $configTab?'btn-primary':'btn-outline-primary' ?>" id="rcd-tab-config" <?=$comparisonOnly?'disabled title="Local-only drafts"':''?> aria-pressed="<?= $configTab?'true':'false' ?>" aria-controls="rcd-config-pane">2. Configuration drafts</button>
  </div>
- <p class="small text-muted mt-2 mb-0">Compare the uploaded responsibility list first. Configuration drafts are separate proposals. Use the local exact-rule approval section for verified activation.</p>
+ <p class="small text-muted mt-2 mb-0"><?=$comparisonOnly?'Production comparison only; configuration publishing is not enabled.':'Compare the uploaded responsibility list first. Configuration drafts are separate proposals. Use the local exact-rule approval section for verified activation.'?></p>
 </div>
 <section id="rcd-compare-pane"<?= $configTab?' class="d-none"':'' ?>>
 <?php include __DIR__.'/../includes/iccc-configuration-comparison-view.php'; ?>

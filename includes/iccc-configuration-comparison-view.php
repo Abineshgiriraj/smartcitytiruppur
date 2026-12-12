@@ -99,7 +99,7 @@ $comparison=$comparison??null;
  </tbody></table></div>
  <p class="small text-muted" id="igc-visible" aria-live="polite"></p>
  <?php include __DIR__.'/iccc-pending-impact-view.php'; ?>
- <div class="alert alert-info mb-0">Comparison and impact preview only — existing complaints modified: 0. Review the separate local activation section below to validate exact Level 1 changes.</div>
+ <div class="alert alert-info mb-0">Comparison and impact preview only — existing complaints modified: 0. <?=!empty($comparisonOnly)?'Live activation is disabled.':'Review the separate local activation section below to validate exact Level 1 changes.'?></div>
  <script>
  (function(){const filter=document.getElementById('igc-filter'),search=document.getElementById('igc-search'),rows=Array.from(document.querySelectorAll('#igc-table tbody tr')),status=document.getElementById('igc-visible');function refresh(){let n=0;const q=search.value.trim().toLowerCase();rows.forEach(r=>{const ok=(filter.value==='all'||r.dataset.flags.split(' ').includes(filter.value))&&(!q||r.textContent.toLowerCase().includes(q));r.hidden=!ok;if(ok)n++;});status.textContent=n+' of '+rows.length+' source rows shown';}filter.addEventListener('change',refresh);search.addEventListener('input',refresh);refresh();})();
  </script>
