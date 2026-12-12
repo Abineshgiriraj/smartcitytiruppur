@@ -8,7 +8,9 @@ if ($existingUser=current_user()) {
 }
 
 $errors = [];
-$activeTab = 'otp';
+require_once __DIR__ . '/../includes/login-otp-sms.php';
+$localLoginOtp = scotp_local_development_allowed();
+$activeTab = $localLoginOtp ? 'otp' : 'password';
 $emailVal = '';
 $mobileVal = '';
 
@@ -193,7 +195,7 @@ include __DIR__ . '/../includes/header.php';
                                         <?php echo e($loginText('Send OTP')); ?>
                                     </button>
                                 </div>
-                                <div class="form-text small"><?php echo e($loginText("Use your registered employee mobile number. The OTP is sent by SMS when enabled.")); ?></div>
+                                <div class="form-text small"><?php echo e($loginText($localLoginOtp ? "Use the mobile number registered in the municipal officer directory. OTP is displayed only in local test mode." : "Mobile OTP delivery is not configured. Please use Password Login.")); ?></div>
                             </div>
 
                             <!-- Live Feedback / OTP status box -->
@@ -327,7 +329,9 @@ document.addEventListener('DOMContentLoaded', function () {
             const data = await response.json();
 
             if (data.ok) {
-                showFeedback(data.message, true);
+                const devOtp = <?php echo $localLoginOtp ? 'true' : 'false'; ?> ? data.dev_otp : null;
+                showFeedback(data.message, true, devOtp);
+                if (devOtp && otpInput) otpInput.value = devOtp;
                 if (otpInput) otpInput.focus();
                 startTimer(<?php echo (int)OTP_RESEND_SECONDS; ?>);
             } else {

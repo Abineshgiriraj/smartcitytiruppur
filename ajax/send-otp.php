@@ -18,8 +18,17 @@ try {
 
     if ($purpose === 'login') {
         require_once __DIR__ . '/../includes/login-otp-sms.php';
-        echo json_encode(scotp_send_login(db(), $mobile));
-        exit;
+        if (!scotp_local_development_allowed() || !scsms_database_target(db())) {
+            echo json_encode(['ok'=>false,'message'=>'Mobile OTP delivery is not configured. Please use Password Login.']);
+            exit;
+        }
+        $q = db()->prepare('SELECT id, is_active FROM users WHERE mobile_no = ? LIMIT 2');
+        $q->execute([$mobile]);
+        $accounts = $q->fetchAll(PDO::FETCH_ASSOC);
+        if (count($accounts) !== 1 || !(int)$accounts[0]['is_active']) {
+            echo json_encode(['ok'=>false,'message'=>'No unique active employee account found. Contact the administrator.']);
+            exit;
+        }
     }
 
     $rateStmt = db()->prepare(
@@ -50,6 +59,9 @@ try {
     $stmt->execute([$mobile, $purpose, $hash, $expiresAt]);
 
     $_SESSION['latest_otp_request'][$purpose] = (int)db()->lastInsertId();
+    if ($purpose === 'login') {
+        $_SESSION['sms_login_otp'] = ['id'=>$_SESSION['latest_otp_request']['login'],'mobile'=>$mobile,'user_id'=>(int)$accounts[0]['id']];
+    }
 
     // Integrate an approved SMS provider here on the live server.
     $response = [

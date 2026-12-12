@@ -189,10 +189,10 @@ function login_user_by_otp(string $mobile, string $otp): array
 
     require_once __DIR__ . '/login-otp-sms.php';
     $issued = $_SESSION['sms_login_otp'] ?? [];
-    if (!scotp_config() || !scsms_database_target(db()) ||
+    if (!scotp_local_development_allowed() || !scsms_database_target(db()) ||
         ($issued['mobile'] ?? '') !== $mobile || (int)($issued['user_id'] ?? 0) !== (int)$user['id'] ||
         (int)($issued['id'] ?? 0) < 1) {
-        return ['ok'=>false,'message'=>'Request a new SMS OTP in this browser or use password login.'];
+        return ['ok'=>false,'message'=>'Request a new local test OTP in this browser or use password login.'];
     }
 
     $otpStmt = db()->prepare(

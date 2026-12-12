@@ -3,6 +3,11 @@ declare(strict_types=1);
 require_once __DIR__.'/complaint-sms.php';
 
 // Login OTP goes to the exact registered employee mobile, independently of the complaint SMS test recipient.
+// Employee SMS OTP deferred until a separate reviewed activation.
+function scotp_local_development_allowed():bool{
+ return PHP_SAPI!=='cli'&&scsms_local_target()&&in_array($_SERVER['REMOTE_ADDR']??'',['127.0.0.1','::1'],true)
+  &&empty($_SERVER['HTTP_X_FORWARDED_FOR'])&&empty($_SERVER['HTTP_FORWARDED']);
+}
 function scotp_config():array{
  $cfg=scsms_config();$otp=$cfg['login_otp']??[];
  if(($cfg['mode']??'')!=='test'||!is_array($otp)||($otp['enabled']??false)!==true)return [];
