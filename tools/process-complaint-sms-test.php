@@ -11,7 +11,15 @@ try{
  if($send&&$simulate)throw new RuntimeException('Choose one mode.');
  if($send&&($cfg['mode']??'')!=='test')throw new RuntimeException('Test mode not enabled.');
  if($simulate&&($cfg['mode']??'')!=='simulate')throw new RuntimeException('Simulation mode not enabled.');
- $rows=$pdo->query("SELECT id,event_type,stage_no,destination,message FROM complaint_sms_test_queue WHERE status='Queued' ORDER BY id LIMIT 10")->fetchAll(PDO::FETCH_ASSOC);
+ // Do not redirect or replay queued notifications for an earlier test recipient.
+ $skipped=$pdo->prepare("SELECT COUNT(*) FROM complaint_sms_test_queue WHERE status='Queued' AND destination<>?");
+ $skipped->execute([scsms_test_number()]);
+ $oldCount=(int)$skipped->fetchColumn();
+ if($oldCount>0)echo "Queued rows for previous/other destinations ignored: {$oldCount}.\n";
+ $q=$pdo->prepare("SELECT id,event_type,stage_no,destination,message FROM complaint_sms_test_queue WHERE status='Queued' AND destination=? ORDER BY id LIMIT 10");
+ $q->execute([scsms_test_number()]);
+ $rows=$q->fetchAll(PDO::FETCH_ASSOC);
+ if(!$rows&&($send||$simulate)){echo "No queued SMS for current test destination. No SMS sent.\n";exit;}
  if(!$send&&!$simulate){foreach($rows as $row)echo json_encode($row,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR).PHP_EOL;echo "READ ONLY. No SMS sent.\n";exit;}
  if($send&&!function_exists('curl_init'))throw new RuntimeException('Enable PHP cURL.');
  if((int)$pdo->query("SELECT GET_LOCK('smartcity_sms_test_worker',0)")->fetchColumn()!==1)throw new RuntimeException('Another SMS worker is running.');

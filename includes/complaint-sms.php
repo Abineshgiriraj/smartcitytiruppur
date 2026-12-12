@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 // First release deliberately cannot send to real citizen or officer numbers.
-function scsms_test_number():string{return '7094569940';}
+function scsms_test_number():string{return '9952555316';}
 function scsms_local_target():bool{
  $root=strtolower(str_replace('\\','/',(string)realpath(__DIR__.'/..')));
  return $root==='d:/xampp/htdocs/test/smartcitytiruppur'
