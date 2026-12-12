@@ -187,6 +187,14 @@ function login_user_by_otp(string $mobile, string $otp): array
         return ['ok' => false, 'message' => 'Your account is currently disabled. Please contact your administrator.'];
     }
 
+    require_once __DIR__ . '/login-otp-sms.php';
+    $issued = $_SESSION['sms_login_otp'] ?? [];
+    if (!scotp_config() || $mobile !== scsms_test_number() || !scsms_database_target(db()) ||
+        ($issued['mobile'] ?? '') !== $mobile || (int)($issued['user_id'] ?? 0) !== (int)$user['id'] ||
+        (int)($issued['id'] ?? 0) < 1) {
+        return ['ok'=>false,'message'=>'Request a new SMS OTP in this browser or use password login.'];
+    }
+
     $otpStmt = db()->prepare(
         'SELECT id, otp_hash, expires_at, attempt_count, verified_at
          FROM otp_requests
@@ -196,7 +204,7 @@ function login_user_by_otp(string $mobile, string $otp): array
     $otpStmt->execute([$mobile, 'login']);
     $record = $otpStmt->fetch();
 
-    if (!$record) {
+    if (!$record || (int)$record['id'] !== (int)$issued['id']) {
         return ['ok' => false, 'message' => 'No OTP request found for this mobile number. Please click Send OTP first.'];
     }
 
@@ -213,16 +221,19 @@ function login_user_by_otp(string $mobile, string $otp): array
     }
 
     // Increment attempt count
-    db()->prepare('UPDATE otp_requests SET attempt_count = attempt_count + 1 WHERE id = ?')
-        ->execute([(int)$record['id']]);
+    $attempt = db()->prepare('UPDATE otp_requests SET attempt_count = attempt_count + 1 WHERE id = ? AND verified_at IS NULL AND expires_at >= NOW() AND attempt_count < 5');
+    $attempt->execute([(int)$record['id']]);
+    if ($attempt->rowCount() !== 1) return ['ok'=>false,'message'=>'OTP expired or already used. Request a new OTP.'];
 
     if (!password_verify($otp, $record['otp_hash'])) {
         return ['ok' => false, 'message' => 'The entered OTP is incorrect. Please try again.'];
     }
 
     // Mark verified
-    db()->prepare('UPDATE otp_requests SET verified_at = NOW() WHERE id = ?')
-        ->execute([(int)$record['id']]);
+    $consume = db()->prepare('UPDATE otp_requests SET verified_at = NOW() WHERE id = ? AND verified_at IS NULL AND expires_at >= NOW()');
+    $consume->execute([(int)$record['id']]);
+    if ($consume->rowCount() !== 1) return ['ok'=>false,'message'=>'OTP expired or already used. Request a new OTP.'];
+    unset($_SESSION['sms_login_otp'], $_SESSION['latest_otp_request']['login']);
 
     if (session_status() === PHP_SESSION_ACTIVE && !headers_sent()) {
         session_regenerate_id(true);

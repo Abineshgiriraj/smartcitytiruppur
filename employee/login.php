@@ -193,7 +193,7 @@ include __DIR__ . '/../includes/header.php';
                                         <?php echo e($loginText('Send OTP')); ?>
                                     </button>
                                 </div>
-                                <div class="form-text small"><?php echo e($loginText("Use the mobile number registered in the municipal officer directory. OTP is displayed only in local test mode.")); ?></div>
+                                <div class="form-text small"><?php echo e($loginText("Use your registered employee mobile number. The OTP is sent by SMS when enabled.")); ?></div>
                             </div>
 
                             <!-- Live Feedback / OTP status box -->
@@ -327,12 +327,9 @@ document.addEventListener('DOMContentLoaded', function () {
             const data = await response.json();
 
             if (data.ok) {
-                showFeedback(data.message, true, data.dev_otp);
-                if (data.dev_otp && otpInput) {
-                    otpInput.value = data.dev_otp;
-                }
+                showFeedback(data.message, true);
                 if (otpInput) otpInput.focus();
-                startTimer(30);
+                startTimer(<?php echo (int)OTP_RESEND_SECONDS; ?>);
             } else {
                 showFeedback(data.message || 'Unable to send OTP. Please check your mobile number.', false);
                 sendBtn.disabled = false;

@@ -14,5 +14,10 @@
     "allocation": "A new complaint with refno {#var#} has been assigned to you regarding {#var#}. Contact number {#var#} - Tiruppur City Municipal Corporation TCMC",
     "escalation": "A new complaint with refno {#var#} has been assigned to you regarding {#var#}. Contact number {#var#} - Tiruppur City Municipal Corporation TCMC"
   },
-  "allow_live_test": false
+  "allow_live_test": false,
+  "login_otp": {
+    "enabled": false,
+    "template_id": "",
+    "approved_text": "Your OTP for Smart City Tiruppur employee login is {#var#}. Valid for 5 minutes. Do not share this OTP with anyone. - Tiruppur City Municipal Corporation TCMC"
+  }
 }
