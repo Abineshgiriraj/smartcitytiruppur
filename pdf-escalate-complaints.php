@@ -252,6 +252,8 @@ try {
             $pdo->prepare('INSERT INTO complaint_escalations
                 (complaint_id,escalation_level_id,level_no,officer_id,escalated_at) VALUES(?,?,?,?,?)')
                 ->execute([(int)$fresh['id'],$decision['level_id'],$decision['next_level'],$decision['next_officer_id'],$at]);
+            require_once __DIR__.'/includes/complaint-sms.php';
+            scsms_capture($pdo,(int)$fresh['id'],'escalation',(int)$decision['next_level'],(int)$decision['next_officer_id']);
             $pdo->commit();$applied++;
             echo '[ESCALATED] '.$fresh['reference_no'].' L'.$decision['next_level']."\n";
         } catch(Throwable $error){

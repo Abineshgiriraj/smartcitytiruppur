@@ -560,4 +560,10 @@ include __DIR__ . '/../includes/complaint-detail-layout.php';
         <?php else: ?><div class="alert alert-info mb-0">This account has read-only access.</div><?php endif; ?>
     </div>
 </section>
+<?php if(($user['role']??'')==='Super Admin'): require_once __DIR__.'/../includes/complaint-sms.php'; $smsRows=scsms_logs(db(),$complaintId); if($smsRows!==null): ?>
+<section class="card content-card mt-3"><div class="card-body"><details><summary class="fw-bold">SMS Log (<?=count($smsRows)?>)</summary>
+<p class="small text-muted mt-2">Test notifications only. Accepted means provider accepted the request, not confirmed handset delivery.</p>
+<?php foreach($smsRows as $sms):?><div class="border rounded p-3 my-2"><strong><?=e($sms['recipient_type'])?> · <?=e($sms['event_type'])?> · <?=e($sms['status'])?></strong><div class="small text-muted">Level <?=(int)$sms['stage_no']?> · Test destination <?=e($sms['destination'])?> · <?=e($sms['created_at'])?></div><div class="mt-2"><?=e($sms['message'])?></div><?php if($sms['result_code']):?><div class="small"><?=e($sms['result_code'])?></div><?php endif;?></div><?php endforeach;?>
+<?php if(!$smsRows):?><p class="text-muted">No test SMS recorded.</p><?php endif;?></details></div></section>
+<?php endif; endif; ?>
 <?php include __DIR__ . '/../includes/employee-footer.php'; ?>

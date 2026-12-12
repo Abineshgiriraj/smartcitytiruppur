@@ -412,6 +412,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $complaintId,
             ]);
 
+            require_once __DIR__ . '/includes/complaint-sms.php';
+            scsms_capture($pdo,$complaintId,'registration',1,(int)$initialOfficer);
             $pdo->commit();
 
             unset($_SESSION['otp_verified_mobile']['complaint']);
