@@ -2,7 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/complaint-sms.php';
 
-// Login OTP is isolated from complaint queues. Never redirect another user's OTP.
+// Login OTP goes to the exact registered employee mobile, independently of the complaint SMS test recipient.
 function scotp_config():array{
  $cfg=scsms_config();$otp=$cfg['login_otp']??[];
  if(($cfg['mode']??'')!=='test'||!is_array($otp)||($otp['enabled']??false)!==true)return [];
@@ -13,13 +13,13 @@ function scotp_config():array{
  return $cfg;
 }
 function scotp_parameters(array $cfg,string $mobile,string $otp):array{
- if($mobile!==scsms_test_number()||!preg_match('/^[0-9]{6}$/D',$otp))throw new RuntimeException('OTP test guard failed.');
+ if(!preg_match('/^[6-9][0-9]{9}$/D',$mobile)||!preg_match('/^[0-9]{6}$/D',$otp))throw new RuntimeException('Invalid OTP destination or code.');
  return ['APIKey'=>trim($cfg['api_key']),'senderid'=>$cfg['sender_id'],'channel'=>'Trans','DCS'=>0,'flashsms'=>0,'number'=>'91'.$mobile,'text'=>str_replace('{#var#}',$otp,$cfg['login_otp']['approved_text']),'DLTTemplateId'=>$cfg['login_otp']['template_id'],'PEId'=>$cfg['entity_id']];
 }
 function scotp_send_login(PDO $pdo,string $mobile):array{
  $generic=['ok'=>false,'message'=>'Unable to send login OTP. Use password login or contact the administrator.'];
  $cfg=scotp_config();
- if(!$cfg||$mobile!==scsms_test_number()||!scsms_database_target($pdo)||!function_exists('curl_init'))return $generic;
+ if(!$cfg||!preg_match('/^[6-9][0-9]{9}$/D',$mobile)||!scsms_database_target($pdo)||!function_exists('curl_init'))return $generic;
  $lock='smartcity_login_otp_'.hash('sha256',$mobile);
  $lock=substr($lock,0,64);
  $q=$pdo->prepare('SELECT GET_LOCK(?,0)');$q->execute([$lock]);
