@@ -21,8 +21,20 @@ function igc_live_window_valid($data,int $now):bool{
   &&($data['integration_verified']??null)===true
   &&is_string($data['window_id']??null)&&preg_match('/^[a-f0-9]{32}$/D',$data['window_id'])===1;
 }
+/** Allow the actual production HTTPS site as well as the existing server browser.
+ * The host is a route constraint, not authentication. The controller still
+ * requires Super Admin, permissions, CSRF and a window-bound reviewed plan.
+ * Do not trust arbitrary client-supplied X-Forwarded-* headers for TLS. */
+function igc_live_request_allowed(array $server,string $sapi):bool{
+ if(in_array($sapi,['cli','phpdbg'],true))return false;
+ if(in_array($server['REMOTE_ADDR']??'',['127.0.0.1','::1'],true))return true;
+ $host=strtolower((string)($server['HTTP_HOST']??''));
+ $https=in_array(strtolower((string)($server['HTTPS']??'')),['on','1'],true)
+  ||strtolower((string)($server['REQUEST_SCHEME']??''))==='https';
+ return $https&&in_array($host,['thiranmigutiruppur.com','thiranmigutiruppur.com:443'],true);
+}
 function igc_live_window(PDO $pdo):?string{
- if(PHP_SAPI==='cli'||!in_array($_SERVER['REMOTE_ADDR']??'',['127.0.0.1','::1'],true))return null;
+ if(!igc_live_request_allowed($_SERVER,PHP_SAPI))return null;
  $root=strtolower(str_replace('\\','/',(string)realpath(__DIR__.'/..')));
  if($root!=='d:/xampp/htdocs/smartcitytiruppur'||strtoupper((string)gethostname())!=='ICCCSERVER1'||!defined('DB_HOST')||!in_array(DB_HOST,['127.0.0.1','localhost'],true))return null;
  $path='D:/SmartCity_Deploy_Staging/ICCC_Activation_Window.json';

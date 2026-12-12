@@ -135,7 +135,7 @@ if($ready){
 include __DIR__.'/../includes/employee-header.php';
 administration_workspace($user,'settings','routing-configuration.php','Officer & Escalation Configuration','Prepare validated future routing changes from one place.');
 ?>
-<?php if($comparisonOnly):?><div class="alert alert-info"><strong>Configuration preview.</strong> Upload, compare and validate as usual. Production Apply is available to a Super Admin from the server browser during an approved maintenance window.</div><?php else:?><div class="alert alert-warning"><strong>Configuration activation.</strong> Verified exact Level 1 rules and eligible pending handovers can be applied. No general officer mapping changes or higher-stage transfers.</div><?php endif;?>
+<?php if($comparisonOnly):?><div class="alert alert-info"><strong>Configuration preview.</strong> Upload, compare and validate as usual. Production Apply is available to a Super Admin on the live HTTPS website during an approved maintenance window.</div><?php else:?><div class="alert alert-warning"><strong>Configuration activation.</strong> Verified exact Level 1 rules and eligible pending handovers can be applied. No general officer mapping changes or higher-stage transfers.</div><?php endif;?>
 <?php if(!$ready&&!$comparisonOnly):?><div class="alert alert-danger">Draft tables are not installed. Apply database/migrations/2026_12_routing_configuration_drafts.sql to the intended database during approved maintenance.</div><?php endif;?>
 <?php if($error!==''):?><div class="alert alert-danger"><?=e($error)?></div><?php endif;?>
 <?php if($canEdit):?>

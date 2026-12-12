@@ -19,6 +19,13 @@ foreach(['{}','[1]',json_encode(array_fill(0,3001,'x')),'not-json','[]'] as $inv
 $bad=false;try{igc_select_slots($many,array_merge($keys,['key-1']));}catch(RuntimeException $e){$bad=true;}chk($bad,'Over-limit selection rejected');
 $bad=false;try{igc_select_slots($many,['key-1','key-1']);}catch(RuntimeException $e){$bad=true;}chk($bad,'Repeated slot rejected');
 chk(!igc_apply_local(),'CLI cannot activate');
+$public=['REMOTE_ADDR'=>'192.0.2.10','HTTP_HOST'=>'thiranmigutiruppur.com','HTTPS'=>'on'];
+chk(igc_live_request_allowed($public,'apache2handler'),'Canonical live HTTPS browser allowed');
+chk(igc_live_request_allowed(array_replace($public,['HTTP_HOST'=>'THIRANMIGUTIRUPPUR.COM:443']),'cgi-fcgi'),'HTTPS host case and port allowed');
+chk(!igc_live_request_allowed($public,'cli'),'CLI denied');
+chk(!igc_live_request_allowed(array_replace($public,['HTTP_HOST'=>'other.example']),'apache2handler'),'Wrong host denied');
+chk(!igc_live_request_allowed(array_replace($public,['HTTPS'=>'off','HTTP_X_FORWARDED_PROTO'=>'https']),'apache2handler'),'Plain HTTP and spoofed forwarded header denied');
+chk(igc_live_request_allowed(['REMOTE_ADDR'=>'127.0.0.1'],'apache2handler'),'Existing loopback browser allowed');
 $now=1800000000;
 $window=['server'=>'ICCCSERVER1','database'=>'smartcitytiruppur','expires'=>$now+900,'writers_isolated'=>true,'backup_verified'=>true,'integration_verified'=>true,'window_id'=>str_repeat('a',32)];
 chk(igc_live_window_valid($window,$now),'Valid maintenance marker');
