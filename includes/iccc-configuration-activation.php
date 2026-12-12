@@ -11,40 +11,38 @@ function igc_apply_local():bool{
   && in_array($_SERVER['REMOTE_ADDR']??'',['127.0.0.1','::1'],true);
 }
 
-/** Exact production target, independent of the historic APP_ENV value. */
-function igc_live_target(PDO $pdo):bool{
+/** Live approval uses the same browser workflow, only inside an operator-opened
+ * maintenance window. A marker is not proof of writer isolation. */
+function igc_live_window_valid($data,int $now):bool{
+ return is_array($data)&&($data['server']??null)==='ICCCSERVER1'
+  &&($data['database']??null)==='smartcitytiruppur'
+  &&is_int($data['expires']??null)&&$data['expires']>$now&&$data['expires']<=$now+3600
+  &&($data['writers_isolated']??null)===true&&($data['backup_verified']??null)===true
+  &&($data['integration_verified']??null)===true
+  &&is_string($data['window_id']??null)&&preg_match('/^[a-f0-9]{32}$/D',$data['window_id'])===1;
+}
+function igc_live_window(PDO $pdo):?string{
+ if(PHP_SAPI==='cli'||!in_array($_SERVER['REMOTE_ADDR']??'',['127.0.0.1','::1'],true))return null;
  $root=strtolower(str_replace('\\','/',(string)realpath(__DIR__.'/..')));
- if($root!=='d:/xampp/htdocs/smartcitytiruppur'||strtoupper((string)gethostname())!=='ICCCSERVER1'||!defined('DB_HOST')||!in_array(DB_HOST,['127.0.0.1','localhost'],true))return false;
+ if($root!=='d:/xampp/htdocs/smartcitytiruppur'||strtoupper((string)gethostname())!=='ICCCSERVER1'||!defined('DB_HOST')||!in_array(DB_HOST,['127.0.0.1','localhost'],true))return null;
+ $path='D:/SmartCity_Deploy_Staging/ICCC_Activation_Window.json';
+ clearstatcache(true,$path);
+ if(!is_file($path)||!is_readable($path)||filesize($path)>4096)return null;
+ $raw=@file_get_contents($path);
+ if($raw===false)return null;
+ $data=json_decode($raw,true);
+ if(!igc_live_window_valid($data,time()))return null;
  $db=$pdo->query('SELECT @@hostname AS host,DATABASE() AS db')->fetch(PDO::FETCH_ASSOC);
- return strtoupper((string)$db['host'])==='ICCCSERVER1'&&$db['db']==='smartcitytiruppur';
+ if(strtoupper((string)$db['host'])!=='ICCCSERVER1'||$db['db']!=='smartcitytiruppur')return null;
+ return $data['window_id'];
 }
-/** Defense in depth only: operator must also isolate ALL application/DB writers.
- * A process list or an advisory lock alone cannot establish quiescence.
- */
-function igc_live_cli_guard(PDO $pdo):void{
- if(PHP_SAPI!=='cli'||!igc_live_target($pdo))throw new RuntimeException('Restricted to ICCCSERVER1 production CLI.');
- $q=$pdo->query("SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE ID<>CONNECTION_ID() AND DB=DATABASE()");
- if((int)$q->fetchColumn()!==0)throw new RuntimeException('Other sessions are connected to the production database. Isolate all writers and retry.');
-}
-function igc_preview_package(array $slots,array $plan,int $actor):array{
- if($actor<1||!$slots||!$plan['rules']||$plan['blocked'])throw new RuntimeException('Only a nonempty unblocked preview can be exported.');
- return ['format'=>'iccc-live-preview-v1','server'=>'ICCCSERVER1','database'=>'smartcitytiruppur','actor'=>$actor,'exported_at'=>gmdate('c'),'slots'=>$slots,'plan'=>$plan,'fingerprint'=>igc_activation_fingerprint($plan)];
-}
-/** An exported file is a review artifact, not an authentication credential or official approval. */
-function igc_read_preview_package(array $p):array{
- if(($p['format']??null)!=='iccc-live-preview-v1'||($p['server']??null)!=='ICCCSERVER1'||($p['database']??null)!=='smartcitytiruppur'||!is_int($p['actor']??null)||$p['actor']<1||!is_array($p['slots']??null)||!array_is_list($p['slots'])||!$p['slots']||count($p['slots'])>igc_max_rule_options()||!is_array($p['plan']??null)||!is_string($p['fingerprint']??null)||!preg_match('/^[a-f0-9]{64}$/D',$p['fingerprint']))throw new RuntimeException('Invalid preview package.');
- foreach(['rules','items','higher','blocked'] as $k)if(!is_array($p['plan'][$k]??null)||!array_is_list($p['plan'][$k]))throw new RuntimeException('Invalid preview plan.');
- if(!$p['plan']['rules']||$p['plan']['blocked']||!hash_equals($p['fingerprint'],igc_activation_fingerprint($p['plan'])))throw new RuntimeException('Blocked or altered preview plan.');
- $opts=[];$keys=[];
- foreach($p['slots'] as $slot){
-  if(!is_array($slot))throw new RuntimeException('Invalid rule slot.');
-  foreach(['department_id','category_id','zone_id','ward_id','new_officer_id'] as $k)if(!is_int($slot[$k]??null)||$slot[$k]<1)throw new RuntimeException('Invalid exact rule ID.');
-  foreach(['department_name','category_name','zone_no','ward_no','name','designation'] as $k)if(!is_string($slot[$k]??null)||$slot[$k]==='')throw new RuntimeException('Invalid exact rule label.');
-  if(!is_int($slot['source_row']??null)||$slot['source_row']<0||!is_bool($slot['department_provisional']??null))throw new RuntimeException('Invalid source scope.');
-  $key=igc_slot_key($slot).':'.$slot['new_officer_id'];if(isset($opts[$key]))throw new RuntimeException('Repeated exact rule.');
-  $opts[$key]=$slot;$keys[]=$key;
- }
- $p['slots']=igc_select_slots($opts,$keys);return $p;
+function igc_live_browser_guard(PDO $pdo,string $window):void{
+ $current=igc_live_window($pdo);
+ if($current===null||!hash_equals($current,$window))throw new RuntimeException('Approved live maintenance window is closed or changed. Validate again.');
+ // Defense in depth; external clients and all other web/API/cron writers must
+ // already be isolated. An empty process list alone cannot establish this.
+ if((int)$pdo->query("SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE ID<>CONNECTION_ID() AND DB=DATABASE()")->fetchColumn()!==0)
+  throw new RuntimeException('Other database sessions are connected. Isolate all writers before applying.');
 }
 
 function igc_apply_ready(PDO $pdo):bool{
@@ -85,7 +83,6 @@ function igc_slot_options(PDO $pdo,array $scopes):array{
    if(!$step||(int)$step['period_days']<=0||pdf_stage1_quarantined_reason($cid)!==null||officer_stage_forbidden_title($o['designation'],1,$oid,$o['officer_name'])||!pdf_policy_role_matches($step['role_label'],$o['designation']))continue;
    foreach($s['missing'] as $wn){
     $ws=$wards[$s['zone'].':'.$wn]??[];if(count($ws)!==1)continue;$w=$ws[0];
-    $cat['department_id']=(int)$cat['department_id'];$cat['category_id']=(int)$cat['category_id'];
     $slot=$cat+['zone_id'=>(int)$w['zone_id'],'ward_id'=>(int)$w['id'],'zone_no'=>$w['zone_no'],'ward_no'=>$w['ward_no'],'new_officer_id'=>$oid,'name'=>$o['officer_name'],'designation'=>$o['designation'],'source_row'=>(int)$idx,'department_provisional'=>(bool)$s['department_inferred']];
     $key=igc_slot_key($slot).':'.$oid;$options[$key]=$slot;
     if(count($options)>igc_max_rule_options())throw new RuntimeException('Too many exact rule options. Compare smaller files.');
@@ -141,17 +138,18 @@ function igc_activation_plan(PDO $pdo,array $slots,bool $lock=false):array{
  return ['rules'=>$rules,'items'=>array_values($items),'higher'=>array_values($higher),'blocked'=>$blocked];
 }
 function igc_activation_fingerprint(array $plan):string{return hash('sha256',json_encode($plan,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE));}
-function igc_activation_apply(PDO $pdo,array $slots,string $fingerprint,string $reference,int $actor,bool $liveMaintenance=false):int{
- if($liveMaintenance)igc_live_cli_guard($pdo);elseif(!igc_apply_local())throw new RuntimeException('Local activation unavailable.');
+function igc_activation_apply(PDO $pdo,array $slots,string $fingerprint,string $reference,int $actor,?string $liveWindow=null):int{
+ if($liveWindow!==null)igc_live_browser_guard($pdo,$liveWindow);
+ elseif(!igc_apply_local())throw new RuntimeException('Activation unavailable outside approved maintenance.');
  if(!igc_apply_ready($pdo))throw new RuntimeException('Required activation migrations unavailable.');
  if($actor<1||mb_strlen($reference)<8||mb_strlen($reference)>255)throw new RuntimeException('Enter a valid order reference.');
  if((int)$pdo->query("SELECT GET_LOCK('smartcity_pdf_escalation',5)")->fetchColumn()!==1)throw new RuntimeException('Escalation worker is busy. Preview again.');
  try{
   $pdo->exec('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');$pdo->beginTransaction();
-  if($liveMaintenance){
-   igc_live_cli_guard($pdo);
+  if($liveWindow!==null){
+   igc_live_browser_guard($pdo,$liveWindow);
    $approver=handover_query($pdo,"SELECT id FROM users WHERE id=? AND role='Super Admin' AND is_active=1 FOR UPDATE",[$actor]);
-   if(count($approver)!==1)throw new RuntimeException('Preview actor is no longer an active Super Admin.');
+   if(count($approver)!==1)throw new RuntimeException('Approval requires an active Super Admin.');
   }
   handover_query($pdo,'SELECT id FROM officers WHERE is_active=1 ORDER BY id FOR UPDATE');
   $plan=igc_activation_plan($pdo,$slots,true);
@@ -180,14 +178,14 @@ function igc_activation_apply(PDO $pdo,array $slots,string $fingerprint,string $
    $pdo->prepare('INSERT INTO officer_transfer_complaints(transfer_id,complaint_id,previous_officer_id,new_officer_id,previous_assignment_id,new_assignment_id,original_status,escalation_stage,original_stage_started_at,original_due_at,transferred_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)')->execute([$transfers[$source],$cid,$source,$target,$ctx['assignment_id'],$new,$c['status'],$ctx['stage'],$ctx['start'],$c['due_at'],$at]);
    $pdo->prepare('INSERT INTO complaint_status_history(complaint_id,old_status,new_status,remarks,changed_by,changed_at) VALUES(?,?,?,?,?,?)')->execute([$cid,$c['status'],$c['status'],'ICCC configuration handover #'.$batch.'. Stage and deadline preserved.',$actor,$at]);
   }
-  if($liveMaintenance){
+  if($liveWindow!==null){
    foreach($plan['items'] as $item){
     $c=$item['case'];$cid=(int)$c['id'];$target=(int)$item['target'];
     $fresh=handover_query($pdo,'SELECT assigned_officer_id,status,created_at,due_at,is_deleted FROM complaints WHERE id=?',[$cid])[0]??null;
     $assignment=handover_query($pdo,'SELECT officer_id FROM complaint_assignments WHERE complaint_id=? AND is_current=1',[$cid]);
     if(!$fresh||(int)$fresh['assigned_officer_id']!==$target||$fresh['status']!==$c['status']||$fresh['created_at']!==$c['created_at']||$fresh['due_at']!==$c['due_at']||(int)$fresh['is_deleted']!==0||complaint_last_stage($pdo,$cid)!==1||count($assignment)!==1||(int)$assignment[0]['officer_id']!==$target)throw new RuntimeException('Post-handover invariant failed.');
    }
-   igc_live_cli_guard($pdo);
+   igc_live_browser_guard($pdo,$liveWindow);
   }
   $pdo->commit();return $batch;
  }catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();throw $e;}finally{$pdo->query("SELECT RELEASE_LOCK('smartcity_pdf_escalation')");}

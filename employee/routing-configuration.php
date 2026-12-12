@@ -42,31 +42,27 @@ if($download!==''){
  http_response_code(400);exit('Unsupported download.');
 }
 $error='';$comparison=null;$comparisonSummary=[];$impact=null;$impactError='';
-$activationOptions=[];$activationPlan=null;$activationToken='';$activationRef='';$activationError='';$activationSelectedKeys=[];$liveExportToken='';
+$activationOptions=[];$activationPlan=null;$activationToken='';$activationRef='';$activationError='';$activationSelectedKeys=[];
 $canPreview=$canEdit&&$user['role']==='Super Admin'&&can_manage_all_complaints($user)&&can_access_permission($user,'complaints.view')&&can_access_permission($user,'complaints.update')&&role_feature_allowed($user,'complaints')&&role_feature_allowed($user,'detail');
-$canActivate=$canPreview&&igc_apply_local();
+$isLocalActivation=igc_apply_local();
+$liveWindow=$canPreview&&!$isLocalActivation?igc_live_window($pdo):null;
+$canActivate=$canPreview&&($isLocalActivation||$liveWindow!==null);
 $activationReady=$canActivate&&igc_apply_ready($pdo);
-// Production rollout is comparison-only until concurrency-safe activation is reviewed.
-$comparisonOnly=!igc_apply_local();
+$historyReady=$canPreview&&(int)$pdo->query("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='iccc_configuration_activations'")->fetchColumn()===1;
+$comparisonOnly=!$isLocalActivation&&$liveWindow===null;
 if(($_SERVER['REQUEST_METHOD']??'GET')==='POST'&&empty($_POST)&&empty($_FILES)&&(int)($_SERVER['CONTENT_LENGTH']??0)>0){http_response_code(413);exit('Upload exceeds PHP request size limit. Select fewer or smaller files.');}
 if(($_SERVER['REQUEST_METHOD']??'GET')==='POST'){
  require_permission('masters.manage');if(!$canEdit)role_feature_deny();verify_csrf();
  try{
   $action=$_POST['source_type']??'';
-  if($comparisonOnly&&!in_array($action,['compare_iccc','validate_iccc_activation','export_iccc_preview'],true))throw new RuntimeException('Production preview-only mode: no configuration changes or drafts may be saved.');
-  if($action==='export_iccc_preview'){
-   if(!$comparisonOnly||!$canPreview||!igc_live_target($pdo))role_feature_deny();
-   $export=$_SESSION['igc_live_preview']??null;
-   if(!$export||$export['actor']!==(int)$user['id']||$export['expires']<time()||!hash_equals($export['token'],(string)($_POST['export_token']??'')))throw new RuntimeException('Preview expired. Validate again.');
-   header('Content-Type: application/json; charset=utf-8');header('Content-Disposition: attachment; filename="ICCC_LIVE_Reviewed_Preview.json"');
-   echo json_encode($export['package'],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE|JSON_PRETTY_PRINT);exit;
-  }elseif(in_array($action,['validate_iccc_activation','apply_iccc_activation'],true)){
+  if($comparisonOnly&&!in_array($action,['compare_iccc','validate_iccc_activation'],true))throw new RuntimeException('Production preview-only mode: no configuration changes or drafts may be saved.');
+  if(in_array($action,['validate_iccc_activation','apply_iccc_activation'],true)){
    if(!$canPreview||($action==='apply_iccc_activation'&&!$activationReady)||(!$comparisonOnly&&!$activationReady))throw new RuntimeException('Configuration preview or local activation permission unavailable.');
    $saved=$_SESSION['igc_activation_options']??null;
    if(!$saved||$saved['actor']!==(int)$user['id']||$saved['expires']<time())throw new RuntimeException('Comparison expired. Upload again.');
    $activationOptions=$saved['options'];
    if($action==='validate_iccc_activation'){
-    unset($_SESSION['igc_activation_plan'],$_SESSION['igc_live_preview']);
+    unset($_SESSION['igc_activation_plan']);
     if(!$comparisonOnly&&($_POST['verified']??'')!=='1')throw new RuntimeException('Confirm identity, category and official ward authority.');
     $activationRef=trim((string)($_POST['activation_reference']??''));
     if(!$comparisonOnly&&(mb_strlen($activationRef)<8||mb_strlen($activationRef)>255))throw new RuntimeException('Enter an order reference (8–255 characters).');
@@ -74,24 +70,21 @@ if(($_SERVER['REQUEST_METHOD']??'GET')==='POST'){
     $slots=igc_select_slots($activationOptions,$activationSelectedKeys);
     $pdo->exec('START TRANSACTION READ ONLY');
     try{$activationPlan=igc_activation_plan($pdo,$slots);}finally{$pdo->exec('ROLLBACK');}
-    if($comparisonOnly&&!$activationPlan['blocked']&&$activationPlan['rules']&&igc_live_target($pdo)){
-     $liveExportToken=bin2hex(random_bytes(24));
-     $_SESSION['igc_live_preview']=['actor'=>(int)$user['id'],'expires'=>time()+1800,'token'=>$liveExportToken,'package'=>igc_preview_package($slots,$activationPlan,(int)$user['id'])];
-    }
     if($activationReady&&!$activationPlan['blocked']&&$activationPlan['rules']){
      $activationToken=bin2hex(random_bytes(24));
-     $_SESSION['igc_activation_plan']=['actor'=>(int)$user['id'],'expires'=>time()+600,'token'=>$activationToken,'slots'=>$slots,'fingerprint'=>igc_activation_fingerprint($activationPlan),'reference'=>$activationRef];
+     $_SESSION['igc_activation_plan']=['actor'=>(int)$user['id'],'expires'=>time()+600,'token'=>$activationToken,'slots'=>$slots,'fingerprint'=>igc_activation_fingerprint($activationPlan),'reference'=>$activationRef,'window'=>$liveWindow];
     }
    }else{
     $review=$_SESSION['igc_activation_plan']??null;unset($_SESSION['igc_activation_plan']);
     if(!$review||$review['actor']!==(int)$user['id']||$review['expires']<time()||!hash_equals($review['token'],(string)($_POST['activation_token']??''))||($_POST['confirmed']??'')!=='1')throw new RuntimeException('Confirm a fresh validated preview.');
-    $batch=igc_activation_apply($pdo,$review['slots'],$review['fingerprint'],$review['reference'],(int)$user['id']);
+    if(!array_key_exists('window',$review)||$review['window']!==$liveWindow)throw new RuntimeException('Activation environment changed. Validate again.');
+    $batch=igc_activation_apply($pdo,$review['slots'],$review['fingerprint'],$review['reference'],(int)$user['id'],$liveWindow);
     unset($_SESSION['igc_activation_options']);
-    flash('success','Local configuration activation #'.$batch.' committed. Exact Level 1 rules and eligible pending handovers updated.');
+    flash('success','Configuration activation #'.$batch.' committed. Exact Level 1 rules and eligible pending handovers updated.');
     redirect('employee/routing-configuration.php?activation='.$batch);
    }
   }elseif($action==='compare_iccc'){
-   unset($_SESSION['igc_activation_options'],$_SESSION['igc_activation_plan'],$_SESSION['igc_live_preview']);
+   unset($_SESSION['igc_activation_options'],$_SESSION['igc_activation_plan']);
    $comparison=igc_compare($pdo,igc_from_uploads());$comparisonSummary=igc_summary($comparison);
    if(can_manage_all_complaints($user)&&can_access_permission($user,'complaints.view')&&role_feature_allowed($user,'complaints')&&role_feature_allowed($user,'detail')){
     try{$impact=igc_pending_impact($pdo,$comparison);}
@@ -142,24 +135,24 @@ if($ready){
 include __DIR__.'/../includes/employee-header.php';
 administration_workspace($user,'settings','routing-configuration.php','Officer & Escalation Configuration','Prepare validated future routing changes from one place.');
 ?>
-<?php if($comparisonOnly):?><div class="alert alert-info"><strong>Live comparison only.</strong> Upload and compare against current responsibilities and preview potentially affected pending complaints. No officer mappings, routing rules, drafts or complaints can be changed from this page in this release.</div><?php else:?><div class="alert alert-warning"><strong>Local activation trial.</strong> The comparison and ordinary drafts are read-only or proposals. Verified exact Level 1 rule changes can be applied in the isolated local test environment only; no general officer mapping changes or higher-stage transfers.</div><?php endif;?>
-<?php if(!$ready&&!$comparisonOnly):?><div class="alert alert-danger">Draft tables are not installed. Apply database/migrations/2026_12_routing_configuration_drafts.sql to the local database only.</div><?php endif;?>
+<?php if($comparisonOnly):?><div class="alert alert-info"><strong>Configuration preview.</strong> Upload, compare and validate as usual. Production Apply is available to a Super Admin from the server browser during an approved maintenance window.</div><?php else:?><div class="alert alert-warning"><strong>Configuration activation.</strong> Verified exact Level 1 rules and eligible pending handovers can be applied. No general officer mapping changes or higher-stage transfers.</div><?php endif;?>
+<?php if(!$ready&&!$comparisonOnly):?><div class="alert alert-danger">Draft tables are not installed. Apply database/migrations/2026_12_routing_configuration_drafts.sql to the intended database during approved maintenance.</div><?php endif;?>
 <?php if($error!==''):?><div class="alert alert-danger"><?=e($error)?></div><?php endif;?>
 <?php if($canEdit):?>
 <?php $configTab=!$comparisonOnly&&(isset($_GET['draft'])||in_array($_POST['source_type']??'',['manual','upload'],true)); ?>
 <div class="card content-card p-3 mb-3">
  <div class="d-flex flex-wrap gap-2" role="group" aria-label="Configuration workflow">
   <button type="button" class="btn <?= $configTab?'btn-outline-primary':'btn-primary' ?>" id="rcd-tab-compare" aria-pressed="<?= $configTab?'false':'true' ?>" aria-controls="rcd-compare-pane">1. Upload &amp; compare</button>
-  <button type="button" class="btn <?= $configTab?'btn-primary':'btn-outline-primary' ?>" id="rcd-tab-config" <?=$comparisonOnly?'disabled title="Local-only drafts"':''?> aria-pressed="<?= $configTab?'true':'false' ?>" aria-controls="rcd-config-pane">2. Configuration drafts</button>
+  <button type="button" class="btn <?= $configTab?'btn-primary':'btn-outline-primary' ?>" id="rcd-tab-config" <?=$comparisonOnly?'disabled title="Drafts unavailable outside activation window"':''?> aria-pressed="<?= $configTab?'true':'false' ?>" aria-controls="rcd-config-pane">2. Configuration drafts</button>
  </div>
- <p class="small text-muted mt-2 mb-0"><?=$comparisonOnly?'Production comparison only; configuration publishing is not enabled.':'Compare the uploaded responsibility list first. Configuration drafts are separate proposals. Use the local exact-rule approval section for verified activation.'?></p>
+ <p class="small text-muted mt-2 mb-0"><?=$comparisonOnly?'Production preview mode; publishing requires an approved maintenance window.':'Compare the uploaded responsibility list first. Configuration drafts are separate proposals. Use the exact-rule approval section for verified activation.'?></p>
 </div>
 <section id="rcd-compare-pane"<?= $configTab?' class="d-none"':'' ?>>
 <?php include __DIR__.'/../includes/iccc-configuration-comparison-view.php'; ?>
 <?php include __DIR__.'/../includes/iccc-configuration-activation-view.php'; ?>
 </section>
 <section id="rcd-config-pane"<?= !$configTab?' class="d-none"':'' ?>>
-<div class="alert alert-info"><strong>Manual and ID-based drafts remain proposals.</strong> The local exact-rule activation trial is available from Upload &amp; Compare after verifying spreadsheet responsibilities.</div>
+<div class="alert alert-info"><strong>Manual and ID-based drafts remain proposals.</strong> Exact-rule activation is available from Upload &amp; Compare after verifying spreadsheet responsibilities.</div>
 <?php if($ready):?><div class="row g-3 mb-3">
 <div class="col-lg-12"><form class="card content-card p-3 h-100" method="post"><?=csrf_field()?><input type="hidden" name="source_type" value="manual"><h2 class="h5">Manual routing change</h2>
 <?php foreach(['department_id'=>'Department','category_id'=>'Category','zone_id'=>'Zone','ward_id'=>'Ward','stage_no'=>'Escalation stage','new_officer_id'=>'Proposed officer'] as $field=>$label):?>
