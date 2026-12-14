@@ -672,12 +672,9 @@ include __DIR__ . '/includes/header.php';
                     </div>
                     <?php if ($requiresComplaintOtp): ?>
                     <div class="col-md-4">
-                        <label class="form-label fw-semibold required"><?= e(t('Enter OTP')) ?></label>
+                        <label for="complaint_otp" class="form-label fw-semibold required"><?= e(t('Enter OTP')) ?></label>
                         <div class="input-group">
-                            <input class="form-control" id="complaint_otp" maxlength="6" inputmode="numeric" autocomplete="one-time-code" placeholder="6-digit OTP">
-                            <button class="btn btn-outline-success" type="button" id="complaintVerifyOtp">
-                                <?= e(t('Verify OTP')) ?>
-                            </button>
+                            <input class="form-control<?= $otpFormRemaining ? ' is-valid' : '' ?>" id="complaint_otp" maxlength="6" inputmode="numeric" autocomplete="one-time-code" placeholder="<?= e(t($otpFormRemaining ? 'Verified' : '6-digit OTP')) ?>" aria-describedby="complaintOtpState" <?= $otpFormRemaining ? 'readonly' : 'disabled' ?>>
                         </div>
                         <input type="hidden" id="otp_verified" value="<?= $otpFormRemaining ? '1' : '0' ?>">
                     </div>
@@ -1104,31 +1101,37 @@ include __DIR__ . '/includes/header.php';
     const lat = $('latitude'), lon = $('longitude'), detect = $('use-complaint-location'), status = $('complaint-location-status');
     const requiresComplaintOtp=<?= $requiresComplaintOtp ? 'true' : 'false' ?>;
     let attachmentBusy=false, otpBusy=false, otpEpoch=0, submitting=false;
-    const phone=$('mobile_no'), otpInput=$('complaint_otp'), sendOtpBtn=$('complaintSendOtp'), verifyOtpBtn=$('complaintVerifyOtp'), otpState=$('complaintOtpState');
+    const phone=$('mobile_no'), otpInput=$('complaint_otp'), sendOtpBtn=$('complaintSendOtp'), otpState=$('complaintOtpState');
     const submitBtn=form.querySelector('button[type="submit"]');
     let verifiedMobile=<?= json_encode($otpFormRemaining ? $otpFormMobile : '', JSON_HEX_TAG) ?>;
     let verifiedUntil=Date.now()+<?= (int)$otpFormRemaining ?>*1000;
-    let resendUntil=0;
+    let resendUntil=0, issuedMobile='';
     function otpValid(){return !requiresComplaintOtp||(verifiedMobile!==''&&phone.value.trim()===verifiedMobile&&Date.now()<verifiedUntil);}
     function syncOtpSubmit(){
         submitBtn.disabled=attachmentBusy||otpBusy||submitting||!otpValid();
         if(!requiresComplaintOtp)return;
-        $('otp_verified').value=otpValid()?'1':'0';
-        sendOtpBtn.disabled=otpBusy||submitting||Date.now()<resendUntil;
-        verifyOtpBtn.disabled=otpBusy||submitting||otpValid();
+        const verified=otpValid();
+        $('otp_verified').value=verified?'1':'0';
+        sendOtpBtn.disabled=otpBusy||submitting||verified||Date.now()<resendUntil;
+        otpInput.disabled=!verified && (issuedMobile!==phone.value.trim()||issuedMobile===''||submitting);
+        otpInput.readOnly=otpBusy||verified;
+        otpInput.classList.toggle('is-valid',verified);
+        otpInput.placeholder=verified?'Verified':'6-digit OTP';
     }
     function otpNotice(msg,ok){otpState.textContent=msg;otpState.className='small mt-1 '+(ok?'text-success fw-semibold':'text-danger');}
-    function invalidateOtp(){otpEpoch++;verifiedMobile='';verifiedUntil=0;otpInput.value='';otpNotice('Verify your mobile number before submitting.',false);syncOtpSubmit();}
+    function invalidateOtp(){otpEpoch++;verifiedMobile='';verifiedUntil=0;issuedMobile='';otpInput.value='';otpNotice('Verify your mobile number before submitting.',false);syncOtpSubmit();}
     if(requiresComplaintOtp){
         phone.addEventListener('input',invalidateOtp);
         form.addEventListener('reset',()=>{invalidateOtp();setTimeout(syncOtpSubmit,0);});
     }
     async function complaintOtpRequest(verify){
-        if(otpBusy||submitting||(!verify&&Date.now()<resendUntil))return;
+        if(otpBusy||submitting||otpValid()||(!verify&&Date.now()<resendUntil))return;
         const mobile=phone.value.trim(), code=otpInput.value.trim(), epoch=otpEpoch;
         if(!/^[6-9]\d{9}$/.test(mobile)||(verify&&!/^\d{6}$/.test(code))){otpNotice(verify?'Enter a valid mobile number and six-digit OTP.':'Enter a valid 10-digit mobile number.',false);return;}
-        if(!verify){verifiedMobile='';verifiedUntil=0;otpInput.value='';}
+        if(verify&&issuedMobile!==mobile)return;
+        if(!verify){verifiedMobile='';verifiedUntil=0;issuedMobile='';otpInput.value='';}
         otpBusy=true;syncOtpSubmit();
+        if(verify){otpState.textContent='Verifying OTP…';otpState.className='small text-muted mt-1';}
         const body=new URLSearchParams({mobile:mobile,purpose:'complaint',csrf_token:form.querySelector('[name="csrf_token"]').value});
         if(verify)body.set('otp',code);
         try{
@@ -1138,14 +1141,19 @@ include __DIR__ . '/includes/header.php';
             if(epoch!==otpEpoch||phone.value.trim()!==mobile)return;
             otpNotice(data.message||'OTP request failed.',!!data.ok);
             if(data.ok&&verify){verifiedMobile=mobile;verifiedUntil=Date.now()+Math.min(1800,Number(data.valid_seconds)||0)*1000;otpInput.value='';}
-            if(data.ok&&!verify){resendUntil=Date.now()+60000;otpInput.focus();}
-        }catch(e){if(epoch===otpEpoch)otpNotice('OTP request failed. Please try again.',false);}
-        finally{otpBusy=false;syncOtpSubmit();}
+            if(data.ok&&!verify){issuedMobile=mobile;resendUntil=Date.now()+60000;}
+            if(verify&&!data.ok)otpInput.value='';
+        }catch(e){if(epoch===otpEpoch){if(verify)otpInput.value='';otpNotice('OTP request failed. Please try again.',false);}}
+        finally{otpBusy=false;syncOtpSubmit();if(epoch===otpEpoch&&issuedMobile===mobile&&!otpValid()&&!otpInput.disabled)otpInput.focus();}
     }
     if(requiresComplaintOtp){
         sendOtpBtn.addEventListener('click',()=>complaintOtpRequest(false));
-        verifyOtpBtn.addEventListener('click',()=>complaintOtpRequest(true));
-        otpInput.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();complaintOtpRequest(true);}});
+        otpInput.addEventListener('input',()=>{
+            if(otpBusy||otpValid())return;
+            otpInput.value=otpInput.value.replace(/\D/g,'').slice(0,6);
+            if(/^\d{6}$/.test(otpInput.value))complaintOtpRequest(true);
+        });
+        otpInput.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();if(/^\d{6}$/.test(otpInput.value))complaintOtpRequest(true);}});
         form.addEventListener('submit',e=>{
             if(!otpValid()||otpBusy){e.preventDefault();otpNotice('Verify your mobile number before submitting.',false);phone.focus();}
         },true);
