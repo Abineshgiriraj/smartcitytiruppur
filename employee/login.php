@@ -9,8 +9,9 @@ if ($existingUser=current_user()) {
 
 $errors = [];
 require_once __DIR__ . '/../includes/login-otp-sms.php';
-$localLoginOtp = scotp_local_development_allowed();
-$activeTab = $localLoginOtp ? 'otp' : 'password';
+$smsLoginOtp = scotp_config() !== [];
+$localLoginOtp = !$smsLoginOtp && scotp_local_development_allowed();
+$activeTab = ($smsLoginOtp || $localLoginOtp) ? 'otp' : 'password';
 $emailVal = '';
 $mobileVal = '';
 
@@ -195,7 +196,7 @@ include __DIR__ . '/../includes/header.php';
                                         <?php echo e($loginText('Send OTP')); ?>
                                     </button>
                                 </div>
-                                <div class="form-text small"><?php echo e($loginText($localLoginOtp ? "Use the mobile number registered in the municipal officer directory. OTP is displayed only in local test mode." : "Mobile OTP delivery is not configured. Please use Password Login.")); ?></div>
+                                <div class="form-text small"><?php echo e($loginText($smsLoginOtp ? "An OTP will be sent to your registered mobile number." : ($localLoginOtp ? "Use the mobile number registered in the municipal officer directory. OTP is displayed only in local test mode." : "Mobile OTP delivery is not configured. Please use Password Login."))); ?></div>
                             </div>
 
                             <!-- Live Feedback / OTP status box -->
@@ -207,7 +208,7 @@ include __DIR__ . '/../includes/header.php';
                                     <span class="input-group-text bg-white"><i class="bi bi-shield-lock text-muted"></i></span>
                                     <input class="form-control form-control-lg text-center fw-bold fs-4"
                                            type="text"
-                                           name="otp"
+                                           name="otp" autocomplete="one-time-code"
                                            id="loginOtpInput"
                                            placeholder="• • • • • •"
                                            maxlength="6"

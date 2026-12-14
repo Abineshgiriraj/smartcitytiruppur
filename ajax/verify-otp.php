@@ -10,6 +10,10 @@ try {
     $mobile = normalize_mobile($_POST['mobile'] ?? '');
     $otp = trim($_POST['otp'] ?? '');
     $purpose = trim($_POST['purpose'] ?? 'complaint');
+    if (!in_array($purpose, ['complaint', 'tracking'], true)) {
+        echo json_encode(['ok'=>false,'message'=>'Use the employee login form for login OTP verification.']);
+        exit;
+    }
     $requestId = (int)($_SESSION['latest_otp_request'][$purpose] ?? 0);
 
     if (!preg_match('/^[6-9]\d{9}$/', $mobile) || !preg_match('/^\d{6}$/', $otp) || $requestId <= 0) {

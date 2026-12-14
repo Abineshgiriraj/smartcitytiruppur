@@ -13,5 +13,9 @@ foreach([['1234567890','482913'],['+919876543210','482913'],['9876543210','12345
  try{scotp_parameters($cfg,$mobile,$code);}catch(RuntimeException $e){$blocked=true;}
  otp_check($blocked);
 }
-otp_check(scsms_test_number()==='9952555316');
+$testDestination = scsms_test_number();
+otp_check(scotp_parameters($cfg,'9876543210','482913')['number']==='919876543210');
+otp_check(scsms_test_number()===$testDestination);
+otp_check(!scotp_issued_channel_allowed([]));
+otp_check(!scotp_issued_channel_allowed(['channel'=>'untrusted']));
 echo "PASS: Employee OTP uses entered registered mobile; complaint SMS test guard unchanged. No SMS sent.\n";

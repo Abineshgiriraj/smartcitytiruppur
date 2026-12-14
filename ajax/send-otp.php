@@ -18,6 +18,10 @@ try {
 
     if ($purpose === 'login') {
         require_once __DIR__ . '/../includes/login-otp-sms.php';
+        if (scotp_config() !== []) {
+            echo json_encode(scotp_send_login(db(), $mobile));
+            exit;
+        }
         if (!scotp_local_development_allowed() || !scsms_database_target(db())) {
             echo json_encode(['ok'=>false,'message'=>'Mobile OTP delivery is not configured. Please use Password Login.']);
             exit;
@@ -60,7 +64,7 @@ try {
 
     $_SESSION['latest_otp_request'][$purpose] = (int)db()->lastInsertId();
     if ($purpose === 'login') {
-        $_SESSION['sms_login_otp'] = ['id'=>$_SESSION['latest_otp_request']['login'],'mobile'=>$mobile,'user_id'=>(int)$accounts[0]['id']];
+        $_SESSION['sms_login_otp'] = ['id'=>$_SESSION['latest_otp_request']['login'],'mobile'=>$mobile,'user_id'=>(int)$accounts[0]['id'],'channel'=>'local'];
     }
 
     // Integrate an approved SMS provider here on the live server.

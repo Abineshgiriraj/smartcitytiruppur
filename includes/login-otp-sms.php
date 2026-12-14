@@ -3,7 +3,7 @@ declare(strict_types=1);
 require_once __DIR__.'/complaint-sms.php';
 
 // Login OTP goes to the exact registered employee mobile, independently of the complaint SMS test recipient.
-// Employee SMS OTP deferred until a separate reviewed activation.
+// SMS activation requires a separately approved template and private opt-in.
 function scotp_local_development_allowed():bool{
  return PHP_SAPI!=='cli'&&scsms_local_target()&&in_array($_SERVER['REMOTE_ADDR']??'',['127.0.0.1','::1'],true)
   &&empty($_SERVER['HTTP_X_FORWARDED_FOR'])&&empty($_SERVER['HTTP_FORWARDED']);
@@ -16,6 +16,16 @@ function scotp_config():array{
  if(!is_string($text)||substr_count($text,'{#var#}')!==1||!preg_match('/^[\x20-\x7E]{20,350}$/D',$text))return [];
  if(($cfg['sender_id']??'')!=='PGTSCL'||($cfg['entity_id']??'')!==scsms_known_entity_id()||!is_string($cfg['api_key']??null)||trim($cfg['api_key'])==='')return [];
  return $cfg;
+}
+function scotp_login_available():bool{
+ return scotp_config()!==[] || scotp_local_development_allowed();
+}
+function scotp_issued_channel_allowed(array $issued):bool{
+ return match($issued['channel']??''){
+  'sms'=>scotp_config()!==[],
+  'local'=>scotp_local_development_allowed()&&scotp_config()===[],
+  default=>false
+ };
 }
 function scotp_parameters(array $cfg,string $mobile,string $otp):array{
  if(!preg_match('/^[6-9][0-9]{9}$/D',$mobile)||!preg_match('/^[0-9]{6}$/D',$otp))throw new RuntimeException('Invalid OTP destination or code.');
@@ -52,7 +62,7 @@ function scotp_send_login(PDO $pdo,string $mobile):array{
    return $generic;
   }
   $_SESSION['latest_otp_request']['login']=$id;
-  $_SESSION['sms_login_otp']=['id'=>$id,'mobile'=>$mobile,'user_id'=>(int)$users[0]['id']];
+  $_SESSION['sms_login_otp']=['id'=>$id,'mobile'=>$mobile,'user_id'=>(int)$users[0]['id'],'channel'=>'sms'];
   return ['ok'=>true,'message'=>'OTP sent to your registered mobile number.'];
  }finally{
   $q=$pdo->prepare('SELECT RELEASE_LOCK(?)');$q->execute([$lock]);
