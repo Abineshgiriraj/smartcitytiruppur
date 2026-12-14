@@ -531,7 +531,7 @@ $detailFileSize = static function ($bytes): string {
       <?php if (!$detailIsStaff && $detailOfficerPhone===''): ?><p class="small text-muted mt-3 mb-0"><a href="<?= e(url('department-contacts.php')) ?>">Municipal department contacts</a></p><?php endif; ?>
     </section>
 
-      <?php if ($detailIsStaff) include __DIR__.'/complaint-journey-layout.php'; ?>
+      <?php include __DIR__.'/complaint-journey-layout.php'; ?>
       <section class="scd-panel" aria-labelledby="scd-info-title">
         <div class="scd-section-title"><span class="scd-section-icon"><i class="bi bi-clipboard"></i></span><div><h2 id="scd-info-title">Complaint Information</h2></div></div>
         <dl class="scd-details">
