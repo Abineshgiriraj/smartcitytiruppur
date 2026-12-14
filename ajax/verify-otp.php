@@ -14,6 +14,11 @@ try {
         echo json_encode(['ok'=>false,'message'=>'Use the employee login form for login OTP verification.']);
         exit;
     }
+    if ($purpose === 'complaint') {
+        require_once __DIR__ . '/../includes/complaint-mobile-otp.php';
+        echo json_encode(sccomplaint_otp_verify(db(), $mobile, $otp));
+        exit;
+    }
     $requestId = (int)($_SESSION['latest_otp_request'][$purpose] ?? 0);
 
     if (!preg_match('/^[6-9]\d{9}$/', $mobile) || !preg_match('/^\d{6}$/', $otp) || $requestId <= 0) {

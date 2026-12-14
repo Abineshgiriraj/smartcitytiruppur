@@ -16,6 +16,12 @@ try {
         exit;
     }
 
+    if ($purpose === 'complaint') {
+        require_once __DIR__ . '/../includes/complaint-mobile-otp.php';
+        echo json_encode(sccomplaint_otp_send(db(), $mobile));
+        exit;
+    }
+
     if ($purpose === 'login') {
         require_once __DIR__ . '/../includes/login-otp-sms.php';
         if (scotp_config() !== []) {
