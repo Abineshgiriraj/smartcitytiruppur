@@ -17,7 +17,8 @@
   "allow_live_test": false,
   "login_otp": {
     "enabled": false,
+    "provider_template_match": true,
     "template_id": "",
-    "approved_text": "Your OTP for Smart City Tiruppur employee login is {#var#}. Valid for 5 minutes. Do not share this OTP with anyone. - Tiruppur City Municipal Corporation TCMC"
+    "approved_text": "Your OTP for TSCL app login is {#var#}. The OTP is valid for 5 Mins"
   }
 }

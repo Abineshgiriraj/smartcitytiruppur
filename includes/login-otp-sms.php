@@ -3,19 +3,27 @@ declare(strict_types=1);
 require_once __DIR__.'/complaint-sms.php';
 
 // Login OTP goes to the exact registered employee mobile, independently of the complaint SMS test recipient.
-// SMS activation requires a separately approved template and private opt-in.
+// SMS activation requires private opt-in and either explicit DLT ID or the exact tested TSCL template.
 function scotp_local_development_allowed():bool{
  return PHP_SAPI!=='cli'&&scsms_local_target()&&in_array($_SERVER['REMOTE_ADDR']??'',['127.0.0.1','::1'],true)
   &&empty($_SERVER['HTTP_X_FORWARDED_FOR'])&&empty($_SERVER['HTTP_FORWARDED']);
 }
-function scotp_config():array{
- $cfg=scsms_config();$otp=$cfg['login_otp']??[];
- if(($cfg['mode']??'')!=='test'||!is_array($otp)||($otp['enabled']??false)!==true)return [];
+function scotp_tscl_template():string{
+ return 'Your OTP for TSCL app login is {#var#}. The OTP is valid for 5 Mins';
+}
+function scotp_config_valid(array $cfg):bool{
+ $otp=$cfg['login_otp']??[];
+ if(($cfg['mode']??'')!=='test'||!is_array($otp)||($otp['enabled']??false)!==true)return false;
  $id=$otp['template_id']??null;$text=$otp['approved_text']??null;
- if(!is_string($id)||!preg_match('/^[0-9]{10,25}$/D',$id)||in_array($id,scsms_known_english_templates(),true))return [];
- if(!is_string($text)||substr_count($text,'{#var#}')!==1||!preg_match('/^[\x20-\x7E]{20,350}$/D',$text))return [];
- if(($cfg['sender_id']??'')!=='PGTSCL'||($cfg['entity_id']??'')!==scsms_known_entity_id()||!is_string($cfg['api_key']??null)||trim($cfg['api_key'])==='')return [];
- return $cfg;
+ if(!is_string($text)||substr_count($text,'{#var#}')!==1||!preg_match('/^[\x20-\x7E]{20,350}$/D',$text))return false;
+ if(($otp['provider_template_match']??false)===true){
+  if($id!==''||$text!==scotp_tscl_template())return false;
+ }elseif(!is_string($id)||!preg_match('/^[0-9]{10,25}$/D',$id)||in_array($id,scsms_known_english_templates(),true))return false;
+ return ($cfg['sender_id']??'')==='PGTSCL'&&($cfg['entity_id']??'')===scsms_known_entity_id()&&is_string($cfg['api_key']??null)&&trim($cfg['api_key'])!=='';
+}
+function scotp_config():array{
+ $cfg=scsms_config();
+ return scotp_config_valid($cfg)?$cfg:[];
 }
 function scotp_login_available():bool{
  return scotp_config()!==[] || scotp_local_development_allowed();
@@ -29,7 +37,10 @@ function scotp_issued_channel_allowed(array $issued):bool{
 }
 function scotp_parameters(array $cfg,string $mobile,string $otp):array{
  if(!preg_match('/^[6-9][0-9]{9}$/D',$mobile)||!preg_match('/^[0-9]{6}$/D',$otp))throw new RuntimeException('Invalid OTP destination or code.');
- return ['APIKey'=>trim($cfg['api_key']),'senderid'=>$cfg['sender_id'],'channel'=>'Trans','DCS'=>0,'flashsms'=>0,'number'=>'91'.$mobile,'text'=>str_replace('{#var#}',$otp,$cfg['login_otp']['approved_text']),'DLTTemplateId'=>$cfg['login_otp']['template_id'],'PEId'=>$cfg['entity_id']];
+ if(!scotp_config_valid($cfg))throw new RuntimeException('Invalid OTP configuration.');
+ $params=['APIKey'=>trim($cfg['api_key']),'senderid'=>$cfg['sender_id'],'channel'=>'Trans','DCS'=>0,'flashsms'=>0,'number'=>'91'.$mobile,'text'=>str_replace('{#var#}',$otp,$cfg['login_otp']['approved_text']),'PEId'=>$cfg['entity_id']];
+ if(($cfg['login_otp']['provider_template_match']??false)!==true)$params['DLTTemplateId']=$cfg['login_otp']['template_id'];
+ return $params;
 }
 function scotp_send_login(PDO $pdo,string $mobile):array{
  $generic=['ok'=>false,'message'=>'Unable to send login OTP. Use password login or contact the administrator.'];
