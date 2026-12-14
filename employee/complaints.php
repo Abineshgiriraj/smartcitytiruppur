@@ -88,10 +88,14 @@ $pageUrl = static function (int $number) use ($paginationQuery): string {
     return url('employee/complaints.php') . '?' . http_build_query(array_merge($paginationQuery, ['page' => $number]));
 };
 $displaySql=complaint_display_status_sql(db());
+// Reporting mapping is never used to grant access or count officer workload.
+$mappingAvailable=(int)db()->query("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='complaint_closed_officer_mapping'")->fetchColumn()===1;
+$mappingSelect=$mappingAvailable?'mapped.officer_name AS calculated_officer_name':'NULL AS calculated_officer_name';
+$mappingJoin=$mappingAvailable?"LEFT JOIN complaint_closed_officer_mapping cm ON cm.complaint_id=c.id AND c.assigned_officer_id IS NULL AND c.status IN ('Closed','Resolved','Rejected') AND cm.reference_no=c.reference_no AND cm.category_id=c.category_id AND cm.department_id=c.department_id AND cm.ward_id=c.ward_id AND cm.zone_id=c.zone_id LEFT JOIN officers mapped ON mapped.id=cm.officer_id":'';
 $sql = "SELECT c.id,c.reference_no,c.citizen_name,c.mobile_no,c.status,$displaySql AS display_status,c.created_at,c.due_at,
                COALESCE(d.department_name,'Unmapped') AS department_name,
                COALESCE(cc.category_name,'Unmapped') AS category_name,
-               z.zone_no,w.ward_no,o.officer_name,
+               z.zone_no,w.ward_no,o.officer_name,$mappingSelect,
                (SELECT previous.officer_name FROM complaint_assignments former
                 JOIN officers previous ON previous.id=former.officer_id
                 WHERE former.complaint_id=c.id AND former.is_current=0
@@ -112,6 +116,7 @@ $sql = "SELECT c.id,c.reference_no,c.citizen_name,c.mobile_no,c.status,$displayS
         LEFT JOIN zones z ON z.id=c.zone_id
         LEFT JOIN wards w ON w.id=c.ward_id
         LEFT JOIN officers o ON o.id=c.assigned_officer_id
+        $mappingJoin
         WHERE $condition
         ORDER BY c.created_at DESC,c.id DESC
         LIMIT $pageSize OFFSET $offset";
@@ -161,7 +166,12 @@ include __DIR__ . '/../includes/employee-header.php';
                         <td><?php echo e($row['zone_no']); ?></td>
                         <td><?php echo e($row['ward_no']); ?></td>
                         <td>
-                          <strong><?php echo e($row['officer_name'] ?: 'Unassigned'); ?></strong>
+                          <?php if(empty($row['officer_name']) && !empty($row['calculated_officer_name'])): ?>
+                            <strong><?php echo e($row['calculated_officer_name']); ?></strong>
+                            <small class="d-block text-muted">Calculated officer mapping — not recorded handler</small>
+                          <?php else: ?>
+                            <strong><?php echo e($row['officer_name'] ?: (in_array($row['status'],['Closed','Resolved','Rejected'],true) ? 'Historical officer not recorded' : 'Unassigned')); ?></strong>
+                          <?php endif; ?>
                           <?php if((int)($row['current_transfer_level']??0)>1): ?>
                             <div><span class="badge bg-info text-dark">Escalated · Stage <?php echo (int)$row['current_transfer_level']; ?></span></div>
                           <?php endif; ?>
