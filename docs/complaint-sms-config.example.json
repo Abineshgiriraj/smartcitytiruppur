@@ -26,5 +26,11 @@
     "provider_template_match": true,
     "template_id": "",
     "approved_text": "Your OTP for TSCL app login is {#var#}. The OTP is valid for 5 Mins"
+  },
+  "tracking_otp": {
+    "enabled": false,
+    "provider_template_match": true,
+    "template_id": "",
+    "approved_text": "Your OTP for TSCL app login is {#var#}. The OTP is valid for 5 Mins"
   }
 }

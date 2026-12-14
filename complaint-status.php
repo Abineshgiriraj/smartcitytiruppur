@@ -5,89 +5,54 @@ require_once __DIR__ . '/includes/complaint-journey.php';
 require_once __DIR__ . '/includes/citizen-contact-sharing.php';
 header('Cache-Control: no-store, private');
 
+require_once __DIR__ . '/includes/tracking-otp.php';
 $pageTitle = 'Complaint Status';
 $activePage = 'complaints';
-$errors = [];
-$complaints = [];
-$searchType = $_POST['search_type'] ?? (($_GET['search_type']??'')==='mobile'?'mobile':'reference');
-$referenceNo = trim($_POST['reference_no'] ?? ($_GET['reference_no'] ?? ''));
-$mobileNo = normalize_mobile($_POST['mobile_no'] ?? '');
-
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+$errors=[];$complaints=[];
+$pdo=db();
+$referenceNo=trim((string)($_GET['reference_no']??''));
+$mobileNo='';
+if ($_SERVER['REQUEST_METHOD']==='POST') {
     verify_csrf();
-
-    if (isset($_POST['reopen_complaint_id'])) {
-        // Moved to complaint-view.php
-    } else {
-        if ($searchType === 'reference') {
-            if ($referenceNo === '') {
-                $errors[] = 'Enter a complaint reference number.';
-            } else {
-                $stmt = db()->prepare(
-                    "SELECT c.*, d.department_name, cc.category_name, w.ward_no, z.zone_no,
-                            o.officer_name, o.designation AS officer_designation, o.mobile_no AS officer_mobile, o.email AS officer_email, (o.is_active=1 AND EXISTS (SELECT 1 FROM officer_department_map dm JOIN departments dp ON dp.id=dm.department_id AND dp.is_active=1 WHERE dm.officer_id=o.id)) AS public_contact
-                     FROM complaints c
-                     JOIN departments d ON d.id = c.department_id
-                     JOIN complaint_categories cc ON cc.id = c.category_id
-                     JOIN wards w ON w.id = c.ward_id
-                     JOIN zones z ON z.id = c.zone_id
-                     LEFT JOIN officers o ON o.id = c.assigned_officer_id
-                     WHERE c.reference_no = ? AND c.is_deleted = 0"
-                );
-                $stmt->execute([$referenceNo]);
-                $row = $stmt->fetch();
-                if ($row) $complaints[] = $row;
-            }
-        } else {
-            if (!preg_match('/^[6-9]\d{9}$/', $mobileNo)) {
-                $errors[] = 'Enter a valid registered mobile number.';
-            } elseif (($_SESSION['otp_verified_mobile']['tracking'] ?? '') !== $mobileNo) {
-                $errors[] = 'Verify the mobile number with OTP before searching.';
-            } else {
-                $stmt = db()->prepare(
-                    "SELECT c.*, d.department_name, cc.category_name, w.ward_no, z.zone_no,
-                            o.officer_name, o.designation AS officer_designation, o.mobile_no AS officer_mobile, o.email AS officer_email, (o.is_active=1 AND EXISTS (SELECT 1 FROM officer_department_map dm JOIN departments dp ON dp.id=dm.department_id AND dp.is_active=1 WHERE dm.officer_id=o.id)) AS public_contact
-                     FROM complaints c
-                     JOIN departments d ON d.id = c.department_id
-                     JOIN complaint_categories cc ON cc.id = c.category_id
-                     JOIN wards w ON w.id = c.ward_id
-                     JOIN zones z ON z.id = c.zone_id
-                     LEFT JOIN officers o ON o.id = c.assigned_officer_id
-                     WHERE c.mobile_no = ? AND c.is_deleted = 0
-                     ORDER BY c.created_at DESC"
-                );
-                $stmt->execute([$mobileNo]);
-                $complaints = $stmt->fetchAll();
-            }
+    $action=(string)($_POST['tracking_action']??'');
+    try {
+        if($action==='end'){sctrack_clear();redirect('complaint-status.php');}
+        if($action==='send_reference'||$action==='send_mobile'){
+            $mode=$action==='send_reference'?'reference':'mobile';
+            $referenceNo=trim((string)($_POST['reference_no']??''));
+            $mobileNo=trim((string)($_POST['mobile_no']??''));
+            $result=sctrack_send($pdo,$mode,$mode==='reference'?$referenceNo:$mobileNo);
+        }elseif($action==='resend'){
+            $pending=$_SESSION['tracking_sms_issued']??[];
+            $mode=(string)($pending['mode']??'');
+            $result=sctrack_send($pdo,$mode,(string)($mode==='reference'?($pending['reference']??''):($pending['mobile']??'')));
+        }elseif($action==='verify'){
+            $result=sctrack_verify($pdo,trim((string)($_POST['otp']??'')));
+            if($result['ok'])redirect($result['redirect']);
+        }else{
+            $result=['ok'=>false,'message'=>'Choose reference number or mobile number to track your complaint.'];
         }
-
-        if (!$errors && !$complaints) {
-            $errors[] = 'No complaint records were found.';
-        }
-    }
+        if(!$result['ok'])$errors[]=$result['message'];
+        else redirect('complaint-status.php?otp=1');
+    }catch(Throwable $e){log_message('Tracking OTP operation failed.');$errors[]='Unable to complete verification. Please try again later.';}
 }
-elseif ($referenceNo !== '') {
-    $stmt = db()->prepare(
-        "SELECT c.*, d.department_name, cc.category_name, w.ward_no, z.zone_no,
-                o.officer_name, o.designation AS officer_designation, o.mobile_no AS officer_mobile, o.email AS officer_email, (o.is_active=1 AND EXISTS (SELECT 1 FROM officer_department_map dm JOIN departments dp ON dp.id=dm.department_id AND dp.is_active=1 WHERE dm.officer_id=o.id)) AS public_contact
-         FROM complaints c
-         JOIN departments d ON d.id = c.department_id
-         JOIN complaint_categories cc ON cc.id = c.category_id
-         JOIN wards w ON w.id = c.ward_id
-         JOIN zones z ON z.id = c.zone_id
-         LEFT JOIN officers o ON o.id = c.assigned_officer_id
-         WHERE c.reference_no = ? AND c.is_deleted = 0"
-    );
-    $stmt->execute([$referenceNo]);
-    $row = $stmt->fetch();
-
-    if ($row) {
-        $complaints[] = $row;
-    } else {
-        $errors[] = 'No complaint records were found.';
-    }
+$grant=sctrack_grant($pdo);
+if($referenceNo!==''){
+    $q=$pdo->prepare('SELECT id,reference_no,mobile_no FROM complaints WHERE reference_no=? AND is_deleted=0 LIMIT 1');
+    $q->execute([$referenceNo]);$row=$q->fetch(PDO::FETCH_ASSOC);
+    if($row&&sctrack_grant_matches($grant,$row,time()))redirect('complaint-view.php?reference_no='.rawurlencode($referenceNo));
 }
-
+$pending=$_SESSION['tracking_sms_issued']??[];
+$showOtp=!empty($pending['id']) && (isset($_GET['otp']) || ($_SERVER['REQUEST_METHOD']==='POST' && in_array($_POST['tracking_action']??'',['verify','resend'],true)));
+if($grant){
+    $where=$grant['mode']==='mobile'?sctrack_mobile_sql('c.mobile_no').' IN (?,?)':'c.id=? AND c.reference_no=?';
+    $params=$grant['mode']==='mobile'?[$grant['mobile'],'91'.$grant['mobile']]:[$grant['complaint_id'],$grant['reference']];
+    $q=$pdo->prepare("SELECT c.*, COALESCE(cc.category_name,'—') AS category_name, COALESCE(w.ward_no,'—') AS ward_no
+        FROM complaints c LEFT JOIN complaint_categories cc ON cc.id=c.category_id LEFT JOIN wards w ON w.id=c.ward_id
+        WHERE c.is_deleted=0 AND ".$where." ORDER BY c.created_at DESC,c.id DESC");
+    $q->execute($params);
+    $complaints=array_values(array_filter($q->fetchAll(PDO::FETCH_ASSOC),fn($row)=>sctrack_grant_matches($grant,$row,time())));
+}
 $showQuickServices = false;
 include __DIR__ . '/includes/header.php';
 ?>
@@ -97,22 +62,27 @@ include __DIR__ . '/includes/header.php';
             <div>
                 <h1 class="hero-title"><?= e(t('TRACKING')) ?></h1>
                 <?php if ($errors): ?><div class="alert alert-danger"><ul class="mb-0"><?php foreach ($errors as $error): ?><li><?php echo e($error); ?></li><?php endforeach; ?></ul></div><?php endif; ?>
-                <form method="post">
-                    <?php echo csrf_field(); ?>
-                    <div class="tracking-options">
-                        <div class="form-check form-check-inline"><input class="form-check-input" type="radio" name="search_type" id="type_reference" value="reference" <?php echo $searchType !== 'mobile' ? 'checked' : ''; ?>><label class="form-check-label" for="type_reference"><?= e(t('Reference Number')) ?></label></div>
-                        <div class="form-check form-check-inline"><input class="form-check-input" type="radio" name="search_type" id="type_mobile" value="mobile" <?php echo $searchType === 'mobile' ? 'checked' : ''; ?>><label class="form-check-label" for="type_mobile"><?= e(t('Mobile Number')) ?></label></div>
-                    </div>
-                    <div class="tracking-form">
-                        <div class="tracking-input"><input class="form-control" name="reference_no" value="<?php echo e($referenceNo); ?>" placeholder="<?= e(t('Complaint Reference No')) ?>"><i class="bi bi-person"></i></div>
-                        <span class="tracking-or"><?= e(t('(Or)')) ?></span>
-                        <div class="tracking-input"><input class="form-control" id="tracking_mobile" name="mobile_no" maxlength="10" value="<?php echo e($mobileNo); ?>" placeholder="<?= e(t('Enter Mobile No')) ?>"><i class="bi bi-shield-lock"></i></div>
-                        <button class="tracking-submit" type="submit" aria-label="<?= e(t('Search')) ?>"><i class="bi bi-search"></i></button>
-                    </div>
-                    <div id="mobile_otp_area" class="tracking-otp <?php echo $searchType === 'mobile' ? '' : 'd-none'; ?>">
-                        <div class="row g-2 align-items-center"><div class="col-md-4"><button class="btn btn-outline-info w-100" type="button" data-send-otp data-mobile-target="#tracking_mobile" data-purpose="tracking"><?= e(t('Send OTP')) ?></button></div><div class="col-md-4"><input class="form-control" id="tracking_otp" maxlength="6" placeholder="6-digit OTP"></div><div class="col-md-4"><button class="btn btn-outline-success w-100" type="button" data-verify-otp data-mobile-target="#tracking_mobile" data-otp-target="#tracking_otp" data-purpose="tracking"><?= e(t('Verify OTP')) ?></button></div><div class="col-12"><span data-otp-state class="small text-muted"><?= e(t('Mobile search requires OTP verification.')) ?></span></div></div>
+                <p class="text-white-50 mb-4"><?= e(t('Enter your complaint reference number or registered mobile number. OTP verification is required.')) ?></p>
+                <form method="post" class="mb-3" action="<?= e(url('complaint-status.php')) ?>">
+                    <?= csrf_field() ?>
+                    <input type="hidden" name="tracking_action" value="send_reference">
+                    <label for="tracking_reference" class="form-label text-white"><?= e(t('Complaint Reference Number')) ?></label>
+                    <div class="d-flex gap-2">
+                        <div class="tracking-input flex-grow-1"><input class="form-control" id="tracking_reference" name="reference_no" maxlength="50" value="<?= e($referenceNo) ?>" placeholder="<?= e(t('Complaint Reference No')) ?>" required><i class="bi bi-file-text"></i></div>
+                        <button class="btn btn-primary px-4" type="submit"><i class="bi bi-search me-1"></i><?= e(t('Track')) ?></button>
                     </div>
                 </form>
+                <div class="d-flex align-items-center gap-3 my-4 text-white-50"><hr class="flex-grow-1"><span>OR</span><hr class="flex-grow-1"></div>
+                <form method="post" action="<?= e(url('complaint-status.php')) ?>">
+                    <?= csrf_field() ?>
+                    <input type="hidden" name="tracking_action" value="send_mobile">
+                    <label for="tracking_mobile" class="form-label text-white"><?= e(t('Registered Mobile Number')) ?></label>
+                    <div class="d-flex gap-2">
+                        <div class="tracking-input flex-grow-1"><input class="form-control" id="tracking_mobile" name="mobile_no" maxlength="10" inputmode="numeric" autocomplete="tel-national" pattern="[6-9][0-9]{9}" value="<?= e($mobileNo) ?>" placeholder="<?= e(t('Enter Mobile No')) ?>" required><i class="bi bi-shield-lock"></i></div>
+                        <button class="btn btn-primary px-4" type="submit"><i class="bi bi-search me-1"></i><?= e(t('Track')) ?></button>
+                    </div>
+                </form>
+                <p class="small text-white-50 mt-3"><i class="bi bi-shield-check me-1"></i><?= e(t('We send an OTP to the mobile number registered with your complaint.')) ?></p>
             </div>
             <aside class="side-service-panel" aria-label="<?= e(t('Quick Services')) ?>">
                 <div class="side-service-title"><?= e(t('Quick Services')) ?></div>
@@ -125,49 +95,65 @@ include __DIR__ . '/includes/header.php';
     </div>
 </section>
 
-<div class="container-xxl py-5">
-<?php foreach ($complaints as $complaintIndex => $complaint): ?>
-    <?php $tabId = 'complaint' . (int)$complaint['id'];
-    $verified=(string)($_SESSION['otp_verified_mobile']['tracking']??'');
-    $ownerVerified=citizen_contact_can_manage(db(),$complaint);
-    $citizenContactPublic=citizen_contact_is_public(db(),$complaint);
-    $showCitizenContact=$ownerVerified || $citizenContactPublic;
-    $contacts=complaint_journey_contact(['mobile_no'=>$complaint['officer_mobile'],'email'=>$complaint['officer_email'],'public_contact'=>$complaint['public_contact']],false);
-    ?>
-    <article class="status-result-card mb-4">
-        <header class="status-result-head d-flex flex-wrap justify-content-between align-items-start gap-3">
-            <div><div class="small text-muted"><?= e(t('Complaint Reference Number')) ?></div><h2 class="h4 fw-bold mb-1"><?php echo e($complaint['reference_no']); ?></h2><div class="small text-muted"><?= e(t('Registered:')) ?> <?php echo e(date('d-m-Y h:i A', strtotime($complaint['created_at']))); ?></div></div>
-            <span class="badge text-bg-<?php echo e(status_badge_class(complaint_display_status(db(),$complaint))); ?> fs-6"><?php echo e(complaint_display_status(db(),$complaint)); ?></span>
-        </header>
-        <ul class="nav status-tabs px-3" role="tablist">
-            <li class="nav-item"><button class="nav-link active" data-bs-toggle="tab" data-bs-target="#<?php echo $tabId; ?>-status" type="button"><?= e(t('Status')) ?></button></li>
-            <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#<?php echo $tabId; ?>-personal" type="button"><?= e(t('Personal Info')) ?></button></li>
-            <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#<?php echo $tabId; ?>-officer" type="button"><?= e(t('Officer Info')) ?></button></li>
-            <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#<?php echo $tabId; ?>-location" type="button"><?= e(t('Location Info')) ?></button></li>
-        </ul>
-        <div class="tab-content status-tab-body">
-            <div class="tab-pane fade show active" id="<?= e($tabId) ?>-status">
-                <div class="row g-4">
-                    <div class="col-md-6"><dl class="detail-list">
-                        <dt><?= e(t('Complaint Status')) ?></dt><dd><?= e(complaint_display_status(db(),$complaint)) ?></dd>
-                        <dt><?= e(t('Department')) ?></dt><dd><?= e(t($complaint['department_name'])) ?></dd>
-                        <dt><?= e(t('Category')) ?></dt><dd><?= e(t($complaint['category_name'])) ?></dd><dt><?= e(t('Submission source')) ?></dt><dd><?= e($complaint['source']??'—') ?></dd>
-                    </dl></div>
-                    <div class="col-md-6"><dl class="detail-list">
-                        <dt><?= e(t('Assigned Officer')) ?></dt><dd><?= e($complaint['officer_name'] ?: 'Awaiting assignment') ?></dd>
-                        <dt><?= e(t('Designation')) ?></dt><dd><?= e($complaint['officer_designation'] ?? '—') ?></dd>
-                        <dt><?= e(t('Due Date')) ?></dt><dd><?= e($complaint['due_at'] ? date('d-m-Y',strtotime($complaint['due_at'])) : '—') ?></dd>
-                    </dl></div>
-                </div>
-            </div>
-            <div class="tab-pane fade" id="<?php echo $tabId; ?>-personal"><dl class="detail-list"><dt><?= e(t('Name')) ?></dt><dd><?php echo e($complaint['citizen_name']); ?></dd><dt><?= e(t('Mobile No')) ?></dt><dd><?php echo e(($showCitizenContact ? ($complaint['mobile_no'] ?: '-') : mask_mobile((string)($complaint['mobile_no'] ?? '')))); ?></dd><dt><?= e(t('Email Address')) ?></dt><dd><?= e(($showCitizenContact ? ($complaint['email'] ?: '-') : 'Not shared publicly')) ?></dd><dt><?= e(t('Communication Address')) ?></dt><dd><?php echo nl2br(e(($ownerVerified ? ($complaint['communication_address'] ?: '-') : 'Not shared publicly'))); ?></dd></dl></div>
-            <div class="tab-pane fade" id="<?php echo $tabId; ?>-officer"><?php if ($complaint['officer_name']): ?><dl class="detail-list"><dt><?= e(t('Name')) ?></dt><dd><?php echo e($complaint['officer_name']); ?></dd><dt><?= e(t('Designation')) ?></dt><dd><?= e($complaint['officer_designation']??'—') ?></dd><dt><?= e(t('Official mobile number')) ?></dt><dd><?= e($contacts['phone']?:'Not available') ?></dd><dt><?= e(t('Official email')) ?></dt><dd><?= e($contacts['email']?:'Not available') ?></dd></dl><?php else: ?><p class="text-muted mb-0"><?= e(t('Officer assignment is pending.')) ?></p><?php endif; ?></div>
-            <div class="tab-pane fade" id="<?php echo $tabId; ?>-location"><dl class="detail-list"><dt><?= e(t('Location Name')) ?></dt><dd><?php echo e($complaint['location_address']); ?></dd><dt><?= e(t('Ward No')) ?></dt><dd><?php echo e($complaint['ward_no']); ?></dd><dt><?= e(t('Zone')) ?></dt><dd><?php echo e($complaint['zone_no']); ?></dd><dt><?= e(t('Door No')) ?></dt><dd><?php echo e($complaint['door_no']); ?></dd><dt><?= e(t('Assessment No')) ?></dt><dd><?php echo e($complaint['assessment_no'] ?: '-'); ?></dd></dl></div>
-        </div>
-        <div class="px-3 pb-3">
-            <a href="<?php echo e(url('complaint-view.php?reference_no=' . urlencode($complaint['reference_no']))); ?>" class="btn btn-info w-100 fw-bold py-2 text-white text-uppercase" style="background-color: #2ca8df; border-color: #2ca8df;"><?= e(t('VIEW COMPLAINT DETAILS')) ?></a>
-        </div>
-    </article>
-<?php endforeach; ?>
+<?php if($showOtp): ?>
+<div class="modal fade" id="trackingOtpModal" tabindex="-1" aria-labelledby="trackingOtpTitle" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered"><div class="modal-content">
+    <div class="modal-header"><h2 class="modal-title h5" id="trackingOtpTitle"><?= e(t('Verify Mobile Number')) ?></h2><a class="btn-close" href="<?= e(url('complaint-status.php')) ?>" aria-label="Close"></a></div>
+    <div class="modal-body p-4">
+      <div class="text-center mb-3"><i class="bi bi-shield-check fs-1 text-primary"></i>
+      <?php if($pending['mode']==='reference'): ?><p class="fw-semibold mb-1"><?= e(t('Complaint Reference Number')) ?>: <?= e($pending['reference']) ?></p><?php endif; ?>
+      <p><?= e(t('Enter the OTP sent to your registered mobile number ending in')) ?> <strong><?= e(substr($pending['mobile'],-4)) ?></strong>.</p></div>
+      <?php if($errors): ?><div class="alert alert-danger"><?= e(implode(' ',$errors)) ?></div><?php endif; ?>
+      <form method="post" action="<?= e(url('complaint-status.php')) ?>">
+        <?= csrf_field() ?><input type="hidden" name="tracking_action" value="verify">
+        <label class="form-label" for="trackingCode"><?= e(t('Enter 6-Digit OTP')) ?></label>
+        <input class="form-control form-control-lg text-center" id="trackingCode" name="otp" maxlength="6" pattern="[0-9]{6}" inputmode="numeric" autocomplete="one-time-code" required>
+        <button class="btn btn-success w-100 mt-3" type="submit"><?= e(t($pending['mode']==='reference'?'Verify & View Complaint':'Verify & View My Complaints')) ?></button>
+      </form>
+      <form method="post" action="<?= e(url('complaint-status.php')) ?>" class="text-center mt-3">
+        <?= csrf_field() ?><input type="hidden" name="tracking_action" value="resend">
+        <button class="btn btn-link" id="trackingResend" type="submit"><?= e(t('Resend OTP')) ?></button>
+      </form>
+      <p class="small text-muted text-center mb-0"><?= e(t('OTP is valid for 5 minutes.')) ?></p>
+    </div>
+  </div></div>
 </div>
+<script>
+document.addEventListener('DOMContentLoaded',()=>{
+    const modal=document.getElementById('trackingOtpModal');
+    if(window.bootstrap){new bootstrap.Modal(modal).show();modal.addEventListener('shown.bs.modal',()=>document.getElementById('trackingCode').focus());}
+    else{modal.classList.remove('fade');modal.style.display='block';modal.classList.add('show');}
+    const button=document.getElementById('trackingResend'), until=Date.now()+<?= max(0,60-(time()-(int)($pending['issued_at']??0))) ?>*1000;
+    const tick=()=>{const seconds=Math.max(0,Math.ceil((until-Date.now())/1000));button.disabled=seconds>0;button.textContent=seconds?'Resend OTP in '+seconds+'s':'Resend OTP';};
+    tick();setInterval(tick,1000);
+});
+</script>
+<?php endif; ?>
+<?php if($grant): ?>
+<div class="container-xxl py-5">
+    <?php $counts=['Pending'=>0,'Closed'=>0,'Rejected'=>0];foreach($complaints as &$item){$display=complaint_display_status($pdo,$item);$item['_tracking_status']=in_array($display,['Resolved','Closed'],true)?'Closed':($display==='Rejected'?'Rejected':'Pending');$counts[$item['_tracking_status']]++;}unset($item); ?>
+    <div class="d-flex flex-wrap gap-3 justify-content-between align-items-center mb-4">
+        <div><h2 class="h3 mb-1"><?= e(t('My Complaints')) ?></h2><span class="text-success small"><i class="bi bi-shield-check me-1"></i><?= e(t('Mobile number verified')) ?></span></div>
+        <form method="post" action="<?= e(url('complaint-status.php')) ?>"><?= csrf_field() ?><input type="hidden" name="tracking_action" value="end"><button class="btn btn-outline-secondary" type="submit"><?= e(t('End Session')) ?></button></form>
+    </div>
+    <div class="row g-3 mb-4">
+    <?php foreach(['Total Complaints'=>count($complaints)]+$counts as $label=>$count): ?>
+      <div class="col-6 col-lg-3"><div class="card h-100 border-0 shadow-sm p-3"><span class="text-muted"><?= e(t($label)) ?></span><strong class="fs-2"><?= (int)$count ?></strong></div></div>
+    <?php endforeach; ?>
+    </div>
+    <div class="row g-2 mb-3"><div class="col-md-8"><input class="form-control" id="trackingFilterText" placeholder="<?= e(t('Search by reference or category')) ?>"></div><div class="col-md-4"><select class="form-select" id="trackingFilterStatus"><option value=""><?= e(t('All')) ?></option><?php foreach(array_keys($counts) as $label): ?><option value="<?= e($label) ?>"><?= e(t($label)) ?></option><?php endforeach; ?></select></div></div>
+    <div class="row g-3" id="trackingResults">
+    <?php foreach($complaints as $item): ?>
+        <div class="col-md-6 tracking-result" data-status="<?= e($item['_tracking_status']) ?>" data-search="<?= e($item['reference_no'].' '.$item['category_name']) ?>">
+        <article class="card h-100 border-0 shadow-sm p-3"><div class="d-flex justify-content-between align-items-center mb-2"><strong class="text-primary">#<?= e($item['reference_no']) ?></strong><span class="badge text-bg-<?= $item['_tracking_status']==='Closed'?'success':($item['_tracking_status']==='Rejected'?'danger':'warning') ?>"><?= e(t($item['_tracking_status'])) ?></span></div>
+        <h3 class="h5"><?= e(t($item['category_name'])) ?></h3><p class="small text-muted"><?= e(t('Ward')) ?> <?= e((string)$item['ward_no']) ?> · <?= e(date('d-m-Y',strtotime($item['created_at']))) ?></p>
+        <a class="btn btn-outline-primary mt-auto" href="<?= e(url('complaint-view.php?reference_no='.rawurlencode($item['reference_no']))) ?>"><?= e(t('View Complaint Details')) ?> <i class="bi bi-chevron-right"></i></a></article></div>
+    <?php endforeach; ?>
+    </div>
+    <p id="trackingEmpty" class="text-center text-muted my-4" <?= $complaints?'hidden':'' ?>><?= e(t('No matching complaints.')) ?></p>
+</div>
+<script>
+(()=>{const search=document.getElementById('trackingFilterText'),status=document.getElementById('trackingFilterStatus'),cards=[...document.querySelectorAll('.tracking-result')];function filter(){let shown=0;for(const card of cards){const visible=(!status.value||card.dataset.status===status.value)&&card.dataset.search.toLowerCase().includes(search.value.trim().toLowerCase());card.hidden=!visible;if(visible)shown++;}document.getElementById('trackingEmpty').hidden=shown!==0;}search.addEventListener('input',filter);status.addEventListener('change',filter);})();
+</script>
+<?php endif; ?>
 <?php include __DIR__ . '/includes/footer.php'; ?>

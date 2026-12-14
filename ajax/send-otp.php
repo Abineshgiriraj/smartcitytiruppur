@@ -16,6 +16,10 @@ try {
         exit;
     }
 
+    if ($purpose === 'tracking') {
+        echo json_encode(['ok'=>false,'message'=>'Use the complaint tracking page to request an SMS OTP.']);
+        exit;
+    }
     if ($purpose === 'complaint') {
         require_once __DIR__ . '/../includes/complaint-mobile-otp.php';
         echo json_encode(sccomplaint_otp_send(db(), $mobile));

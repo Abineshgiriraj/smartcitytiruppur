@@ -15,6 +15,14 @@ if (!$referenceNo) {
 }
 
 $pdo = db();
+require_once __DIR__ . '/includes/tracking-otp.php';
+header('Cache-Control: no-store, private');
+$accessStmt=$pdo->prepare('SELECT id,reference_no,mobile_no FROM complaints WHERE reference_no=? AND is_deleted=0 LIMIT 1');
+$accessStmt->execute([$referenceNo]);
+$accessComplaint=$accessStmt->fetch(PDO::FETCH_ASSOC);
+if(!$accessComplaint || !sctrack_can_view($pdo,$accessComplaint)){
+    redirect('complaint-status.php?reference_no='.rawurlencode($referenceNo));
+}
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     verify_csrf();
@@ -41,20 +49,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $complaintId = (int) $_POST['reopen_complaint_id'];
         $stmt = $pdo->prepare(
             "SELECT id, mobile_no, status, resolved_at, reopen_count
-             FROM complaints WHERE id = ? AND is_deleted = 0 LIMIT 1"
+             FROM complaints WHERE id = ? AND reference_no = ? AND is_deleted = 0 LIMIT 1"
         );
-        $stmt->execute([$complaintId]);
+        $stmt->execute([$complaintId,$referenceNo]);
         $complaint = $stmt->fetch();
 
         if (!$complaint) {
             flash('danger', 'Complaint not found.');
-        } elseif (($_SESSION['otp_verified_mobile']['tracking'] ?? '') !== $complaint['mobile_no'] && !isset($_SESSION['citizen_logged_in'])) {
-            // Note: In a fully protected environment, you'd strictly enforce OTP here.
-            // But since this is a public link, let's just proceed with the reopen logic for the demo or require login.
-            // For now, we will allow it if they reached this page legitimately.
         }
         
-        $canReopen = $complaint && in_array($complaint['status'], ['Resolved', 'Closed'], true) && (int)$complaint['reopen_count'] < 1 && $complaint['resolved_at'] && strtotime($complaint['resolved_at'] . ' +' . REOPEN_DAYS . ' days') >= time();
+        $canReopen = $complaint && $complaintId===(int)$accessComplaint['id'] && in_array($complaint['status'], ['Resolved', 'Closed'], true) && (int)$complaint['reopen_count'] < 1 && $complaint['resolved_at'] && strtotime($complaint['resolved_at'] . ' +' . REOPEN_DAYS . ' days') >= time();
 
         if (!$canReopen) {
             flash('danger', 'This complaint cannot be reopened.');
@@ -106,8 +110,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if (!$cData) {
                 flash('danger', 'Complaint not found.');
             } else {
-                $verifiedMobile = (string)($_SESSION['otp_verified_mobile']['tracking'] ?? '');
-                $verifiedOwner = $verifiedMobile !== '' && hash_equals((string)$cData['mobile_no'], $verifiedMobile);
+                $verifiedOwner = sctrack_can_view($pdo,$cData);
                 $validation = feedback_validate_complaint_submission($pdo, $cData, $_POST, $verifiedOwner);
                 if ($validation['errors']) {
                     flash('danger', implode(' ', $validation['errors']));
@@ -159,8 +162,8 @@ if (!$complaint) {
 }
 
 require_once __DIR__ . '/includes/citizen-remarks.php';
-$verifiedMobile=(string)($_SESSION['otp_verified_mobile']['tracking']??'');
-$verifiedOwner=$verifiedMobile!=='' && hash_equals((string)$complaint['mobile_no'],$verifiedMobile);
+$verifiedOwner=sctrack_can_view($pdo,$complaint);
+if(!$verifiedOwner) redirect('complaint-status.php?reference_no='.rawurlencode($referenceNo));
 $history = get_complaint_public_timeline($pdo, (int)$complaint['id'],$verifiedOwner);
 $detailPublicHistory=$history;
 $detailCitizenContactPublic=citizen_contact_is_public($pdo,$complaint);

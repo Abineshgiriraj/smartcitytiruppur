@@ -4,6 +4,9 @@ require_once __DIR__ . '/includes/bootstrap.php';
 require_once __DIR__ . '/includes/complaint-evidence.php';
 require_once __DIR__ . '/includes/remote-attachments.php';
 
+require_once __DIR__ . '/includes/tracking-otp.php';
+header('Cache-Control: no-store, private');
+
 $inlineRequested = isset($_GET['view']) && $_GET['view'] === 'inline';
 
 if (isset($_GET['remote'])) {
@@ -14,10 +17,10 @@ if (isset($_GET['remote'])) {
         exit('Invalid attachment request.');
     }
 
-    $cStmt = db()->prepare('SELECT id, reference_no FROM complaints WHERE id = ? AND is_deleted = 0 LIMIT 1');
+    $cStmt = db()->prepare('SELECT id, reference_no, mobile_no FROM complaints WHERE id = ? AND is_deleted = 0 LIMIT 1');
     $cStmt->execute([$complaintId]);
     $complaint = $cStmt->fetch();
-    if (!$complaint) {
+    if (!$complaint || !sctrack_can_view(db(),$complaint)) {
         http_response_code(404);
         exit('Attachment not found.');
     }
@@ -45,7 +48,7 @@ if ($attachmentId <= 0) {
 }
 
 $stmt = db()->prepare(
-    'SELECT a.*
+    'SELECT a.*, c.id AS access_complaint_id,c.reference_no,c.mobile_no
      FROM complaint_attachments a
      JOIN complaints c ON c.id = a.complaint_id
      WHERE a.id = ? AND c.is_deleted = 0
@@ -54,7 +57,7 @@ $stmt = db()->prepare(
 $stmt->execute([$attachmentId]);
 $attachment = $stmt->fetch();
 
-if (!$attachment || !complaint_evidence_access(db(),$attachment)['public']) {
+if (!$attachment || !sctrack_can_view(db(),['id'=>$attachment['access_complaint_id'],'reference_no'=>$attachment['reference_no'],'mobile_no'=>$attachment['mobile_no']]) || !complaint_evidence_access(db(),$attachment)['public']) {
     http_response_code(404);
     exit('Attachment not found.');
 }

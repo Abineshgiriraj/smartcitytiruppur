@@ -28,26 +28,18 @@ function citizen_contact_is_public(PDO $pdo,array $complaint): bool
     return citizen_contact_consent_matches($complaint,$stmt->fetch(PDO::FETCH_ASSOC)?:null);
 }
 
-/** Local development OTPs are disclosed to the requester, so are not ownership proof. */
+/** Only a real tracking SMS grant authorizes citizen contact management. */
 function citizen_contact_can_manage(PDO $pdo,array $complaint): bool
 {
-    if (APP_ENV==='local') return false;
-    $mobile=(string)($complaint['mobile_no']??'');
-    $verified=(string)($_SESSION['otp_verified_mobile']['tracking']??'');
-    $requestId=(int)($_SESSION['latest_otp_request']['tracking']??0);
-    if ($mobile==='' || $verified==='' || !hash_equals($mobile,$verified) || $requestId<=0) return false;
-    $stmt=$pdo->prepare("SELECT id FROM otp_requests WHERE id=? AND mobile_no=? AND purpose='tracking'
-       AND verified_at IS NOT NULL AND verified_at>=DATE_SUB(NOW(),INTERVAL 15 MINUTE)
-       AND verified_at<=expires_at LIMIT 1");
-    $stmt->execute([$requestId,$mobile]);
-    return (bool)$stmt->fetchColumn();
+    require_once __DIR__.'/tracking-otp.php';
+    return sctrack_can_view($pdo,$complaint);
 }
 
 function citizen_contact_save(PDO $pdo,string $reference,bool $publish): bool
 {
     $pdo->beginTransaction();
     try {
-        $stmt=$pdo->prepare("SELECT id,mobile_no,email FROM complaints WHERE reference_no=? AND is_deleted=0 LIMIT 1 FOR UPDATE");
+        $stmt=$pdo->prepare("SELECT id,reference_no,mobile_no,email FROM complaints WHERE reference_no=? AND is_deleted=0 LIMIT 1 FOR UPDATE");
         $stmt->execute([$reference]);
         $complaint=$stmt->fetch(PDO::FETCH_ASSOC);
         if (!$complaint || !citizen_contact_can_manage($pdo,$complaint)) {

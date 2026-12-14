@@ -2,8 +2,8 @@ Options -Indexes
 
 <IfModule mod_rewrite.c>
 RewriteEngine On
-# Officer evidence and remote attachment cache must pass the PHP authorization/download handler.
-RewriteRule ^storage/uploads/complaints/[^/]+/officer-evidence(?:/|$) - [F,L,NC]
+# All complaint attachments must pass the PHP authorization/download handler.
+RewriteRule ^storage/uploads/complaints(?:/|$) - [F,L,NC]
 RewriteRule ^storage/cache(?:/|$) - [F,L,NC]
 </IfModule>
 
