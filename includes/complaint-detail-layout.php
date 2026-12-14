@@ -24,9 +24,7 @@ $detailDate = static function ($value, string $format='d M Y, h:i A'): string {
 $detailDash = static function ($value): string {
     return $value === null || trim((string)$value) === '' ? '—' : (string)$value;
 };
-$detailOwnerVerified = $detailIsStaff
-    || ((string)($_SESSION['otp_verified_mobile']['tracking'] ?? '') !== ''
-        && hash_equals((string)($complaint['mobile_no'] ?? ''),(string)$_SESSION['otp_verified_mobile']['tracking']));
+$detailOwnerVerified = $detailIsStaff || !empty($detailCanManageContact);
 $detailNativeReviews = [];
 $detailLegacyReviews = [];
 $detailNativeFeedbackError = false;
@@ -81,13 +79,10 @@ $detailEmail = $detailDash($complaint['email']??null);
 $detailAddress = $detailDash($complaint['communication_address']??null);
 $detailCanSeePrivateContact = $detailIsStaff || !empty($detailCanManageContact);
 if (!$detailCanSeePrivateContact && !$detailCitizenContactPublic) {
-    $scdLocalProject = strtolower(str_replace('\\', '/', (string)realpath(dirname(__DIR__))));
-    if ($scdLocalProject !== 'd:/xampp/htdocs/test/smartcitytiruppur' && empty($detailOwnerVerified)) {
-        $detailPhone = $detailPhone==='—'?'—':mask_mobile($detailPhone);
-    }
-    $detailEmail = $detailEmail==='—'?'—':'Not shared publicly';
+    $detailPhone = empty($complaint['mobile_no']) ? '-' : mask_mobile($detailPhone);
+    $detailEmail = empty($complaint['email']) ? '-' : 'Not shared publicly';
 }
-if (!$detailCanSeePrivateContact) $detailAddress=$detailAddress==='—'?'—':'Not shared publicly';
+if (!$detailCanSeePrivateContact) $detailAddress = empty($complaint['communication_address']) ? '-' : 'Not shared publicly';
 $detailJourney = $detailJourney ?? complaint_journey(db(),$complaint,$detailIsStaff);
 $detailPublicHistory = $detailPublicHistory ?? [];
 $detailLatest = $detailPublicHistory ? end($detailPublicHistory) : null;

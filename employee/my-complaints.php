@@ -126,8 +126,8 @@ $dataSql = "
     LEFT JOIN streets s ON s.id = c.street_id
     LEFT JOIN officers owner ON owner.id=c.assigned_officer_id
     WHERE {$whereClause}
-    ORDER BY 
-        CASE WHEN c.status = 'Reopened' THEN 0 
+    ORDER BY
+        CASE WHEN c.status = 'Reopened' THEN 0
              WHEN c.status IN ('Registered', 'Assigned', 'Acknowledged', 'In Progress') AND c.due_at IS NOT NULL AND c.due_at < NOW() THEN 1
              WHEN c.status IN ('Registered', 'Assigned', 'Acknowledged', 'In Progress') THEN 2
              ELSE 3 END ASC,
@@ -160,7 +160,7 @@ include __DIR__ . '/../includes/employee-header.php';
     <div class="card-body p-2">
         <ul class="nav nav-pills flex-column flex-md-row gap-1">
             <li class="nav-item">
-                <a class="nav-link <?php echo $currentStatus === '' ? 'active' : ''; ?> px-3 py-2 fw-semibold" 
+                <a class="nav-link <?php echo $currentStatus === '' ? 'active' : ''; ?> px-3 py-2 fw-semibold"
                    href="<?php echo e(url('employee/my-complaints.php' . ($searchQuery ? '?q=' . urlencode($searchQuery) : ''))); ?>">
                     All <span class="badge bg-secondary ms-1"><?php echo (int)$tabCounts['total_count']; ?></span>
                 </a>
@@ -185,7 +185,7 @@ include __DIR__ . '/../includes/employee-header.php';
                 </a>
             </li>
             <li class="nav-item">
-                <a class="nav-link <?php echo $currentStatus === 'Overdue' ? 'active bg-danger' : 'text-danger'; ?> px-3 py-2 fw-semibold" 
+                <a class="nav-link <?php echo $currentStatus === 'Overdue' ? 'active bg-danger' : 'text-danger'; ?> px-3 py-2 fw-semibold"
                    href="<?php echo e(url('employee/my-complaints.php?status=Overdue' . ($searchQuery ? '&q=' . urlencode($searchQuery) : ''))); ?>">
                     <i class="bi bi-exclamation-triangle-fill me-1"></i> Overdue <span class="badge bg-danger ms-1"><?php echo (int)$tabCounts['overdue_count']; ?></span>
                 </a>
@@ -302,7 +302,7 @@ include __DIR__ . '/../includes/employee-header.php';
                                 <div class="text-muted small"><?php echo e($c['department_name']); ?></div>
                             </td>
                             <td>
-                                <div><?php echo e($c['zone_no'] ?? '—'); ?> &bull; <?php echo e($c['ward_no'] ?? '—'); ?></div>
+                                <div><?php echo e($c['zone_no'] ?? '-'); ?> &bull; <?php echo e($c['ward_no'] ?? '-'); ?></div>
                                 <?php if ($c['street_name']): ?>
                                     <small class="text-muted"><?php echo e($c['street_name']); ?></small>
                                 <?php endif; ?>

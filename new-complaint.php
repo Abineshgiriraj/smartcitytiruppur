@@ -32,70 +32,79 @@ if (!empty($_SESSION['user_id'])) {
         $canSelectSubmissionSource = $sourceUser !== null
             && in_array($sourceUser['role'] ?? '', ['Super Admin', 'Admin', 'Call Centre'], true);
     } catch (Throwable $exception) {
-        // A failed authentication lookup must never grant source-selection access.
         log_message('Submission source authorization failed: ' . $exception->getMessage());
     }
 }
 $submissionSource = 'Website';
 $submissionSourceDetail = null;
 
-// Keep every active original category available, but promote common categories.
-$preferredCategoryNames = [
-    'Garbage',
-    'Request for Cleaning of Drainage',
-    'UGD - Cleaning of Drainage',
-    'Dog - Catching',
-    'Non illumination of Street Light',
-    'Water Supply Wastage due to Broken/Damaged Pipeline',
-    'Removal of Temporary Encroachment',
-    'Door to Door collection',
-    'Maintenance/Repairs Of Roads',
-];
-$categoryNameKey = static function (string $name): string {
-    $name = str_replace(['–', '—', '−'], '-', trim($name));
-    $name = preg_replace('/\s*-\s*/u', '-', $name) ?? $name;
-    return strtolower(preg_replace('/\s+/u', ' ', $name) ?? $name);
-};
-$allCategories = [];
-$preferredCategories = [];
-$otherCategories = [];
+// All active categories are available directly, without a department selector.
+$categoryOptions = [];
 $categoryLoadFailed = false;
 try {
-    $rows = db()->query(
+    $categoryOptions = db()->query(
         'SELECT cc.id, cc.department_id, cc.category_name, cc.sla_days, d.department_name
          FROM complaint_categories cc
-         JOIN departments d ON d.id=cc.department_id AND d.is_active=1
-         WHERE cc.is_active=1
-         ORDER BY cc.category_name,cc.id'
+         JOIN departments d ON d.id = cc.department_id AND d.is_active = 1
+         WHERE cc.is_active = 1 ORDER BY cc.category_name, cc.id'
     )->fetchAll(PDO::FETCH_ASSOC);
-    $byName = [];
-    foreach ($rows as $row) {
-        $id = (int)$row['id'];
-        $allCategories[$id] = $row;
-        $byName[$categoryNameKey((string)$row['category_name'])][] = $id;
-    }
-    foreach ($preferredCategoryNames as $name) {
-        $matches = $byName[$categoryNameKey($name)] ?? [];
-        // Never guess between duplicate names; keep both original IDs in Others.
-        if (count($matches) !== 1) {
-            log_message('Preferred complaint category missing or ambiguous: ' . $name);
-            continue;
-        }
-        $id = $matches[0];
-        $preferredCategories[$id] = $allCategories[$id];
-    }
-    $otherCategories = array_diff_key($allCategories, $preferredCategories);
-    foreach ($otherCategories as $id => &$row) {
-        $duplicate = count($byName[$categoryNameKey((string)$row['category_name'])]) > 1;
-        $row['display_name'] = $row['category_name'] . ($duplicate
-            ? ' — ' . $row['department_name'] . ' (#' . $id . ')' : '');
-    }
-    unset($row);
 } catch (Throwable $error) {
     $categoryLoadFailed = true;
     $errors[] = 'Complaint categories are unavailable. Please reload the page.';
     log_message('Complaint category preload failed: ' . $error->getMessage());
 }
+
+// Fixed citizen-facing order, verified against the 01 Dec 2026 complaint report.
+// Require both the original ID and name; if IDs differ on another deployment,
+// use an unambiguous name match. Never silently select an unrelated category.
+$preferredCategories = [
+    [215, 'Garbage'],
+    [236, 'Request for Cleaning of Drainage'],
+    [11, 'UGD - Cleaning of Drainage'],
+    [204, 'Dog - Catching'],
+    [21, 'Non illumination of Street Light'],
+    [56, 'Water Supply Wastage due to Broken/Damaged Pipeline'],
+    [90, 'Removal of Temporary Encroachment'],
+    [205, 'Door to Door collection'],
+    [115, 'Maintenance/Repairs Of Roads'],
+];
+$normalizeCategory = static function ($name): string {
+    return strtolower(preg_replace('/[^a-z0-9]+/i', '', (string)$name));
+};
+$mainCategories = [];
+$mainCategoryIds = [];
+foreach ($preferredCategories as [$expectedId, $expectedName]) {
+    $matches = array_values(array_filter($categoryOptions, static function ($item) use ($normalizeCategory, $expectedName) {
+        return $normalizeCategory($item['category_name']) === $normalizeCategory($expectedName);
+    }));
+    $selected = null;
+    foreach ($matches as $item) {
+        if ((int)$item['id'] === $expectedId) { $selected = $item; break; }
+    }
+    if ($selected === null && count($matches) === 1) $selected = $matches[0];
+    if ($selected !== null) {
+        $mainCategories[] = $selected;
+        $mainCategoryIds[(int)$selected['id']] = true;
+    } else {
+        log_message('Preferred complaint category missing or ambiguous: ' . $expectedName);
+    }
+}
+$remainingCategories = array_values(array_filter($categoryOptions, static function ($item) use ($mainCategoryIds) {
+    // Hide empty and dash-only placeholder labels from the public dropdown.
+    // Keep legitimate names containing hyphens, and leave database records intact.
+    $name = (string)$item['category_name'];
+    return !isset($mainCategoryIds[(int)$item['id']])
+        && preg_match('/[^\s\p{Z}\p{Pd}\x{2212}]/u', $name) === 1;
+}));
+usort($remainingCategories, static function ($a, $b) {
+    return strcasecmp($a['category_name'], $b['category_name']) ?: ((int)$a['id'] <=> (int)$b['id']);
+});
+$categoryNameCounts = [];
+foreach ($categoryOptions as $item) {
+    $key = $normalizeCategory($item['category_name']);
+    $categoryNameCounts[$key] = ($categoryNameCounts[$key] ?? 0) + 1;
+}
+$remainingCategoryIds = array_fill_keys(array_map(static fn($item) => (int)$item['id'], $remainingCategories), true);
 
 // Preload all active 60 wards with zone mapping
 $wardsList = [];
@@ -109,6 +118,93 @@ try {
     )->fetchAll(PDO::FETCH_ASSOC);
 } catch (Throwable $error) {
     log_message('Wards preload failed: ' . $error->getMessage());
+}
+
+// Existing locality master: read-only suggestions, no schema or data changes.
+$localities = [];
+try {
+    $localities = db()->query(
+        "SELECT DISTINCT TRIM(l.Locality) AS name, w.id AS ward_id, w.ward_no AS ward_no
+         FROM raw_localitymaster l
+         JOIN wards w ON w.id = l.WardsMasterID AND w.is_active = 1
+         JOIN zones z ON z.id = w.zone_id AND z.is_active = 1
+         WHERE l.Locality IS NOT NULL AND TRIM(l.Locality) <> ''
+         ORDER BY name, ward_id"
+    )->fetchAll(PDO::FETCH_ASSOC);
+} catch (Throwable $error) {
+    log_message('Locality suggestions unavailable: ' . $error->getMessage());
+}
+
+// Video processing is local to this page. FFmpeg/FFprobe must be installed on the server.
+function complaintVideoTool(string $tool): string {
+    $configured = getenv(strtoupper($tool) . '_PATH');
+    if ($configured && is_file($configured)) return $configured;
+    $suffix = PHP_OS_FAMILY === 'Windows' ? '.exe' : '';
+    foreach (['C:/ffmpeg/bin/', 'D:/ffmpeg/bin/', '/usr/bin/', '/usr/local/bin/'] as $dir) {
+        if (is_file($dir . $tool . $suffix)) return $dir . $tool . $suffix;
+    }
+    return $tool . $suffix;
+}
+function complaintVideoRun(array $command, int $timeout): string {
+    if (!function_exists('proc_open')) throw new RuntimeException('Video processing is unavailable on this server. Contact the administrator.');
+    $out = tmpfile(); $err = tmpfile();
+    if (!$out || !$err) throw new RuntimeException('Unable to prepare video processing.');
+    $process = @proc_open($command, [0 => ['pipe','r'], 1 => $out, 2 => $err], $pipes, null, null, ['bypass_shell'=>true]);
+    if (!is_resource($process)) { fclose($out); fclose($err); throw new RuntimeException('Video processing is unavailable. Ask the administrator to install FFmpeg and FFprobe.'); }
+    fclose($pipes[0]);
+    $start = microtime(true); $exit = -1;
+    try {
+        do {
+            $status = proc_get_status($process);
+            if (!$status['running']) { $exit = $status['exitcode']; break; }
+            if (microtime(true) - $start > $timeout) { proc_terminate($process, 9); throw new RuntimeException('Video processing timed out. Try a smaller video.'); }
+            usleep(100000);
+        } while (true);
+        rewind($out); $result = stream_get_contents($out);
+        if ($exit !== 0) throw new RuntimeException('Video processing failed. Use a valid MP4, MOV or WebM video, or contact the administrator.');
+        return (string)$result;
+    } finally { proc_close($process); fclose($out); fclose($err); }
+}
+function complaintCompressVideo(string $input, int $originalBytes): array {
+    $probe = complaintVideoTool('ffprobe'); $encoder = complaintVideoTool('ffmpeg');
+    $inspect = static function (string $path) use ($probe): array {
+        $data = json_decode(complaintVideoRun([$probe,'-v','error','-protocol_whitelist','file,pipe','-show_entries','format=duration:stream=codec_type,duration','-of','json','-i',$path], 12), true);
+        $duration = (float)($data['format']['duration'] ?? 0); $hasVideo = false;
+        foreach ($data['streams'] ?? [] as $stream) {
+            if (($stream['codec_type'] ?? '') === 'video') $hasVideo = true;
+            $duration = max($duration, (float)($stream['duration'] ?? 0));
+        }
+        if (!$hasVideo || !is_finite($duration) || $duration <= 0) throw new RuntimeException('Unable to verify video duration.');
+        return [$duration, in_array('audio', array_column($data['streams'] ?? [], 'codec_type'), true)];
+    };
+    [$duration, $audio] = $inspect($input);
+    if ($duration > 40.0) throw new RuntimeException('Video must be 40 seconds or shorter. Please trim it before uploading.');
+    $target = min((int)floor($originalBytes / 2), (int)MAX_UPLOAD_BYTES);
+    $temp = tempnam(sys_get_temp_dir(), 'scvideo_');
+    if ($temp === false) throw new RuntimeException('Unable to prepare compressed video.');
+    register_shutdown_function(static function () use ($temp) { if (is_file($temp)) @unlink($temp); });
+    // Reserve space for MP4 metadata, then budget video and audio together.
+    $totalKbps = (int)floor(max(0, $target - 20000) * 8 / $duration / 1000 * 0.90);
+    foreach ([1.0, 0.72, 0.48] as $factor) {
+        $budget = (int)floor($totalKbps * $factor);
+        $audioKbps = $audio ? min(48, max(16, (int)floor($budget * 0.22))) : 0;
+        $videoKbps = $budget - $audioKbps;
+        if ($videoKbps < 24) break;
+        $width = $videoKbps < 150 ? 320 : ($videoKbps < 400 ? 480 : 720);
+        $command = [$encoder,'-nostdin','-hide_banner','-loglevel','error','-y','-protocol_whitelist','file,pipe','-i',$input,
+            '-map','0:v:0','-map','0:a:0?','-sn','-dn','-map_metadata','-1','-map_chapters','-1',
+            '-vf',"scale=w='min(iw,$width)':h=-2:force_divisible_by=2,fps=24",'-c:v','libx264','-preset','veryfast','-threads','2','-pix_fmt','yuv420p',
+            '-b:v',$videoKbps.'k','-maxrate',$videoKbps.'k','-bufsize',($videoKbps*2).'k'];
+        if ($audio) array_push($command,'-c:a','aac','-ac','1','-b:a',$audioKbps.'k'); else $command[] = '-an';
+        array_push($command,'-movflags','+faststart','-f','mp4',$temp);
+        complaintVideoRun($command, 60);
+        clearstatcache(true, $temp); $size = filesize($temp);
+        if ($size !== false && $size > 0 && $size <= $target) {
+            [$outputDuration] = $inspect($temp);
+            if (abs($outputDuration - $duration) <= 0.25 && $outputDuration <= 40.25) return ['path'=>$temp,'size'=>$size];
+        }
+    }
+    throw new RuntimeException('Could not reduce this video to half its original size without excessive quality loss. Try a different or shorter video.');
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -132,16 +228,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $assessmentNo = trim($_POST['assessment_no'] ?? '');
     $latitude = trim($_POST['latitude'] ?? '');
     $longitude = trim($_POST['longitude'] ?? '');
-    // The UI's Others value is a navigation choice, never a database category.
-    // Never trust a department ID sent by the browser.
-    $primaryCategory = $_POST['complaint_category_id'] ?? '';
-    $requestedCategory = $primaryCategory === 'other'
-        ? ($_POST['other_category_id'] ?? '') : $primaryCategory;
+    $departmentId = 0; // Derived from the selected category inside the transaction.
+    $categoryChoice = $_POST['complaint_category_id'] ?? '';
+    if ($categoryChoice === 'other') $categoryChoice = 'others';
+    $requestedCategory = $categoryChoice === 'others' ? ($_POST['other_category_id'] ?? '') : $categoryChoice;
     $categoryId = is_string($requestedCategory) && preg_match('/^[1-9][0-9]*$/D', $requestedCategory)
         ? (int)$requestedCategory : 0;
-    $allowedCategories = $primaryCategory === 'other' ? $otherCategories : $preferredCategories;
-    $departmentId = isset($allowedCategories[$categoryId])
-        ? (int)$allowedCategories[$categoryId]['department_id'] : 0;
+    $allowedCategoryIds = $categoryChoice === 'others' ? $remainingCategoryIds : $mainCategoryIds;
+    if (!isset($allowedCategoryIds[$categoryId])) $categoryId = 0;
     $description = trim($_POST['description'] ?? ($_POST['description_english'] ?? ''));
     $captchaAnswer = trim($_POST['captcha_answer'] ?? '');
 
@@ -159,9 +253,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $errors[] = 'Ward and Zone are required. Capture your GPS location or choose Ward from the dropdown.';
     } else {
         $wardCheck = db()->prepare(
-            'SELECT w.id, w.ward_no, z.id AS zone_id, z.zone_no 
-             FROM wards w 
-             JOIN zones z ON z.id = w.zone_id AND z.is_active = 1 
+            'SELECT w.id, w.ward_no, z.id AS zone_id, z.zone_no
+             FROM wards w
+             JOIN zones z ON z.id = w.zone_id AND z.is_active = 1
              WHERE w.id = ? AND w.is_active = 1 LIMIT 1'
         );
         $wardCheck->execute([$wardId]);
@@ -174,7 +268,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
     }
 
-    if ($departmentId <= 0 || $categoryId <= 0) $errors[] = 'Select a valid complaint category.';
+    if ($categoryId <= 0) $errors[] = 'Select a complaint category.';
     if ($description === '') $errors[] = 'Complaint description is required.';
     if ($requiresComplaintCaptcha) {
         $expectedCaptcha = $_SESSION['complaint_captcha'] ?? '';
@@ -190,6 +284,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     // 3. Multi-file upload processing
     $files = $_FILES['attachments'] ?? null;
     $validFiles = [];
+    $videoUploadLimit = 20 * 1024 * 1024;
 
     $allowedMimeMap = [
         'image/jpeg' => 'jpg',
@@ -221,14 +316,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 continue;
             }
 
-            if ($size > MAX_UPLOAD_BYTES) {
-                $errors[] = "Attachment '{$fileName}' exceeds the " . round(MAX_UPLOAD_BYTES / (1024 * 1024)) . " MB size limit.";
+            $ext = strtolower(pathinfo((string)$fileName, PATHINFO_EXTENSION));
+            $isVideo = in_array($ext, ['mp4', 'mov', 'webm'], true);
+            if ($size > ($isVideo ? $videoUploadLimit : MAX_UPLOAD_BYTES)) {
+                $errors[] = "Attachment '{$fileName}' exceeds the " . round(($isVideo ? $videoUploadLimit : MAX_UPLOAD_BYTES) / (1024 * 1024)) . " MB size limit.";
                 continue;
             }
 
             $finfo = new finfo(FILEINFO_MIME_TYPE);
             $mime = $finfo->file($tmpName) ?: '';
             $ext = strtolower(pathinfo((string)$fileName, PATHINFO_EXTENSION));
+
+            if ($isVideo) {
+                if (!in_array($mime, ['video/mp4','video/quicktime','video/webm','video/x-m4v','application/mp4'], true) || !is_uploaded_file($tmpName)) {
+                    $errors[] = "Attachment '{$fileName}' is not a supported video.";
+                    continue;
+                }
+                // Defer encoding until all form and file validation has passed.
+                $validFiles[] = ['tmp_name'=>$tmpName,'original_name'=>$fileName,'mime_type'=>'video/mp4','extension'=>'mp4','size'=>$size,'video'=>true];
+                continue;
+            }
 
             $normalizedExt = null;
             if (isset($allowedMimeMap[$mime])) {
@@ -241,7 +348,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
 
             if ($normalizedExt === null) {
-                $errors[] = "Attachment '{$fileName}' has an unsupported file format. Allowed: PDF, DOC, DOCX, XLS, XLSX, PNG, JPG.";
+                $errors[] = "Attachment '{$fileName}' has an unsupported file format. Allowed: PDF, DOC, DOCX, XLS, XLSX, PNG, JPG, MP4, MOV, WEBM.";
                 continue;
             }
 
@@ -256,6 +363,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     if (!$errors) {
+        foreach ($validFiles as &$file) {
+            if (empty($file['video'])) continue;
+            try {
+                $compressed = complaintCompressVideo($file['tmp_name'], $file['size']);
+                $file['tmp_name'] = $compressed['path'];
+                $file['size'] = $compressed['size'];
+                $file['original_name'] = pathinfo($file['original_name'], PATHINFO_FILENAME) . '.mp4';
+                $file['compressed'] = true;
+            } catch (Throwable $exception) {
+                $errors[] = $file['original_name'] . ': ' . $exception->getMessage();
+                break;
+            }
+        }
+        unset($file);
+    }
+    if (!$errors) {
         $pdo = db();
 
         try {
@@ -263,7 +386,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             $categoryStmt = $pdo->prepare(
                 'SELECT cc.id, cc.department_id, cc.sla_days FROM complaint_categories cc
-                 JOIN departments d ON d.id=cc.department_id AND d.is_active=1
+                 JOIN departments d ON d.id = cc.department_id AND d.is_active = 1
                  WHERE cc.id = ? AND cc.is_active = 1 LIMIT 1'
             );
             $categoryStmt->execute([$categoryId]);
@@ -356,7 +479,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $storedName = bin2hex(random_bytes(16)) . '.' . $file['extension'];
                 $target = $uploadDirectory . $storedName;
 
-                $moved = (PHP_SAPI === 'cli' && file_exists($file['tmp_name']))
+                $moved = (!empty($file['compressed']) || (PHP_SAPI === 'cli' && file_exists($file['tmp_name'])))
                     ? copy($file['tmp_name'], $target)
                     : move_uploaded_file($file['tmp_name'], $target);
 
@@ -393,8 +516,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             $assignedOfficer = get_assigned_officer_for_complaint($complaintId);
 
-            // Attribution is written in the same transaction as the complaint.
-            // The authenticated session, never the submitted source, identifies staff.
+            // Keep the complaint and its original staff attribution atomic.
             $actor = $canSelectSubmissionSource ? $sourceUser : null;
             $registrationChannel = $actor !== null ? 'Staff'
                 : ($sourceUser !== null ? 'Other authenticated' : (!empty($_SESSION['user_id']) ? 'Unknown' : 'Citizen'));
@@ -426,8 +548,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } catch (Throwable $exception) {
             if ($pdo->inTransaction()) $pdo->rollBack();
             log_message('Complaint submission failed: ' . $exception->getMessage());
-            $errors[] = APP_ENV === 'local'
-                ? $exception->getMessage()
+            $localDebug = APP_ENV === 'local'
+                && strtolower(str_replace('\\', '/', (string)realpath(__DIR__))) === 'd:/xampp/htdocs/test/smartcitytiruppur'
+                && strtoupper((string)gethostname()) !== 'ICCCSERVER1'
+                && (PHP_SAPI === 'cli' || (in_array($_SERVER['REMOTE_ADDR'] ?? '', ['127.0.0.1','::1'], true)
+                    && empty($_SERVER['HTTP_X_FORWARDED_FOR']) && empty($_SERVER['HTTP_FORWARDED'])));
+            $errors[] = $localDebug ? $exception->getMessage()
                 : 'The complaint could not be saved. Please try again.';
         }
     }
@@ -442,8 +568,8 @@ include __DIR__ . '/includes/header.php';
 
 <section class="page-banner bg-primary text-white py-4" style="background: linear-gradient(135deg, #0d3c61 0%, #15578a 100%);">
     <div class="container-xxl">
-        <h1 class="h2 fw-bold mb-1"><i class="bi bi-pencil-square me-2"></i>New Complaint Registration</h1>
-        <p class="mb-0 text-white-50">Register your grievance with automatic GPS Ward/Zone capture, voice-enabled description, and automated officer allocation.</p>
+        <h1 class="h2 fw-bold mb-1"><i class="bi bi-pencil-square me-2"></i><?= e(t('New Complaint Registration')) ?></h1>
+        <p class="mb-0 text-white-50"><?= e(t('Register your grievance with automatic GPS Ward/Zone capture, voice-enabled description, and automated officer allocation.')) ?></p>
     </div>
 </section>
 
@@ -453,12 +579,12 @@ include __DIR__ . '/includes/header.php';
             <div class="d-flex align-items-center gap-3 mb-3">
                 <div class="bg-success text-white p-3 rounded-circle"><i class="bi bi-check-lg fs-2"></i></div>
                 <div>
-                    <h2 class="h4 fw-bold mb-1 text-success">Complaint Registered Successfully</h2>
-                    <p class="mb-0 text-muted">Your grievance has been recorded in the Smart City Tiruppur Grievance Management System.</p>
+                    <h2 class="h4 fw-bold mb-1 text-success"><?= e(t('Complaint Registered Successfully')) ?></h2>
+                    <p class="mb-0 text-muted"><?= e(t('Your grievance has been recorded in the Smart City Tiruppur Grievance Management System.')) ?></p>
                 </div>
             </div>
             <div class="p-3 bg-white border rounded text-dark mb-3">
-                <div class="small text-muted fw-bold">COMPLAINT REFERENCE NUMBER</div>
+                <div class="small text-muted fw-bold"><?= e(t('COMPLAINT REFERENCE NUMBER')) ?></div>
                 <div class="display-6 fw-bold text-primary"><?php echo e($successReference); ?></div>
             </div>
 
@@ -475,30 +601,30 @@ include __DIR__ . '/includes/header.php';
                         <?php endif; ?>
                     </div>
                     <?php if (!empty($assignedOfficer['mobile_no'])): ?>
-                        <div class="small text-muted mt-1"><i class="bi bi-telephone me-1"></i>Official Contact: <strong><?php echo e($assignedOfficer['mobile_no']); ?></strong></div>
+                        <div class="small text-muted mt-1"><i class="bi bi-telephone me-1"></i><?= e(t('Official Contact:')) ?> <strong><?php echo e($assignedOfficer['mobile_no']); ?></strong></div>
                     <?php endif; ?>
                 </div>
             <?php else: ?>
                 <div class="alert alert-info py-2 px-3 small">
-                    <i class="bi bi-info-circle me-1"></i>Your complaint has been registered and is awaiting officer assignment.
+                    <i class="bi bi-info-circle me-1"></i><?= e(t('Your complaint has been registered and is awaiting officer assignment.')) ?>
                 </div>
             <?php endif; ?>
 
             <a class="btn btn-success fw-bold px-4" href="<?php echo e(url('complaint-status.php?reference_no=' . urlencode($successReference))); ?>">
-                <i class="bi bi-search me-1"></i> Track Complaint Status
+                <i class="bi bi-search me-1"></i> <?= e(t('Track Complaint Status')) ?>
             </a>
             <a class="btn btn-outline-secondary px-4 ms-2" href="<?php echo e(url('new-complaint.php')); ?>">
-                <i class="bi bi-plus-circle me-1"></i> Register Another Complaint
+                <i class="bi bi-plus-circle me-1"></i> <?= e(t('Register Another Complaint')) ?>
             </a>
         </div>
     <?php endif; ?>
 
     <?php if ($errors): ?>
         <div class="alert alert-danger border-0 shadow-sm p-3 mb-4">
-            <div class="fw-bold mb-2"><i class="bi bi-exclamation-triangle-fill me-1"></i>Please correct the following:</div>
+            <div class="fw-bold mb-2"><i class="bi bi-exclamation-triangle-fill me-1"></i><?= e(t('Please correct the following:')) ?></div>
             <ul class="mb-0 ps-3">
                 <?php foreach ($errors as $error): ?>
-                    <li><?php echo e($error); ?></li>
+                    <li><?php echo e(t($error)); ?></li>
                 <?php endforeach; ?>
             </ul>
         </div>
@@ -514,38 +640,38 @@ include __DIR__ . '/includes/header.php';
         <!-- 1. Personal Information Panel -->
         <section class="card border-0 shadow-sm mb-4">
             <div class="card-header bg-white py-3 border-bottom">
-                <h2 class="h5 fw-bold mb-0 text-primary"><i class="bi bi-person-fill me-2"></i>1. Personal Information</h2>
+                <h2 class="h5 fw-bold mb-0 text-primary"><i class="bi bi-person-fill me-2"></i><?= e(t('1. Personal Information')) ?></h2>
             </div>
             <div class="card-body p-4">
                 <div class="row g-3">
                     <div class="col-md-4">
-                        <label class="form-label fw-semibold required">Citizen Full Name</label>
-                        <input class="form-control" name="name" value="<?php echo e($old['name'] ?? ''); ?>" placeholder="Enter your full name" required>
+                        <label class="form-label fw-semibold required"><?= e(t('Citizen Full Name')) ?></label>
+                        <input class="form-control" name="name" value="<?php echo e($old['name'] ?? ''); ?>" placeholder="<?= e(t('Enter your full name')) ?>" required>
                     </div>
                     <div class="col-md-4">
-                        <label class="form-label fw-semibold required">Mobile Number</label>
+                        <label class="form-label fw-semibold required"><?= e(t('Mobile Number')) ?></label>
                         <div class="input-group">
                             <span class="input-group-text bg-light"><i class="bi bi-phone"></i></span>
                             <input class="form-control" id="mobile_no" name="mobile_no" maxlength="10" inputmode="numeric"
                                    placeholder="10-digit mobile number" value="<?php echo e($old['mobile_no'] ?? ''); ?>" required>
                             <button class="btn btn-outline-primary" type="button" data-send-otp data-mobile-target="#mobile_no" data-purpose="complaint">
-                                Send OTP
+                                <?= e(t('Send OTP')) ?>
                             </button>
                         </div>
-                        <div data-otp-state class="small text-muted mt-1">OTP verification ensures official status alerts.</div>
+                        <div data-otp-state class="small text-muted mt-1"><?= e(t('OTP verification ensures official status alerts.')) ?></div>
                     </div>
                     <div class="col-md-4">
-                        <label class="form-label fw-semibold">Enter OTP</label>
+                        <label class="form-label fw-semibold"><?= e(t('Enter OTP')) ?></label>
                         <div class="input-group">
                             <input class="form-control" id="complaint_otp" maxlength="6" inputmode="numeric" placeholder="6-digit OTP">
                             <button class="btn btn-outline-success" type="button" data-verify-otp data-mobile-target="#mobile_no" data-otp-target="#complaint_otp" data-purpose="complaint">
-                                Verify OTP
+                                <?= e(t('Verify OTP')) ?>
                             </button>
                         </div>
                         <input type="hidden" id="otp_verified" value="0">
                     </div>
                     <div class="col-md-6">
-                        <label class="form-label fw-semibold">Email Address <span class="text-muted fw-normal">(Optional)</span></label>
+                        <label class="form-label fw-semibold"><?= e(t('Email Address')) ?> <span class="text-muted fw-normal"><?= e(t('(Optional)')) ?></span></label>
                         <div class="input-group">
                             <span class="input-group-text bg-light"><i class="bi bi-envelope"></i></span>
                             <input class="form-control" type="email" name="email" value="<?php echo e($old['email'] ?? ''); ?>" placeholder="name@example.com">
@@ -578,9 +704,9 @@ include __DIR__ . '/includes/header.php';
         <!-- 2. Location & GPS Ward Verification Panel -->
         <section class="card border-0 shadow-sm mb-4">
             <div class="card-header bg-white py-3 border-bottom d-flex flex-wrap justify-content-between align-items-center gap-2">
-                <h2 class="h5 fw-bold mb-0 text-primary"><i class="bi bi-geo-alt-fill me-2"></i>2. Location &amp; Ward Verification</h2>
+                <h2 class="h5 fw-bold mb-0 text-primary"><i class="bi bi-geo-alt-fill me-2"></i><?= e(t('2. Location & Ward Verification')) ?></h2>
                 <button type="button" class="btn btn-sm btn-outline-primary shadow-sm" id="use-complaint-location">
-                    <i class="bi bi-crosshair me-1"></i> Capture Location
+                    <i class="bi bi-crosshair me-1"></i> <?= e(t('Capture Location')) ?>
                 </button>
             </div>
             <div class="card-body p-4">
@@ -588,30 +714,31 @@ include __DIR__ . '/includes/header.php';
                 <div id="complaint-location-status" style="display: none;"></div>
 
                 <div class="row g-3">
-                    <!-- Location / Area Name (existing text input with locality suggestions) -->
+                    <!-- Location / Area Name (Simple Text - No Table Dropdown) -->
                     <div class="col-lg-6">
-                        <label class="form-label fw-semibold required" for="location_name">Location / Area / Landmark</label>
+                        <label class="form-label fw-semibold required"><?= e(t('Location / Area / Landmark')) ?></label>
                         <div class="position-relative">
                         <div class="input-group">
                             <span class="input-group-text bg-light"><i class="bi bi-pin-map"></i></span>
-                            <input class="form-control form-control-lg" id="location_name" name="location_name"
-                                   placeholder="Enter area, colony, street or landmark..."
-                                   autocomplete="off" role="combobox" aria-autocomplete="list"
-                                   aria-controls="locality-suggestions" aria-expanded="false"
+                            <input class="form-control form-control-lg" id="location_name" name="location_name" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="complaint-localities"
+                                   placeholder="<?= e(t('Enter area, colony, street or landmark...')) ?>"
                                    value="<?php echo e($old['location_name'] ?? ($old['street_name'] ?? '')); ?>" required>
                         </div>
-                        <div id="locality-suggestions" role="listbox" aria-label="Matching localities"
-                             class="dropdown-menu shadow-sm w-100 p-1"
-                             style="position:absolute; top:100%; left:0; max-height:260px; overflow-y:auto;"></div>
-                        </div>
-                        <div class="form-text small">Enter your locality or nearest landmark.</div>
+                        <div id="complaint-localities"
+     role="listbox"
+     aria-label="<?= e(t('Matching localities')) ?>"
+     class="dropdown-menu shadow-sm w-100 p-1"
+     style="position:absolute;top:100%;left:0;max-height:260px;overflow-y:auto;z-index:1050;">
+</div>
+</div>
+                        <div class="form-text small" id="locality-help"><?= e(t('Choose a locality suggestion or type your area / landmark manually.')) ?></div>
                     </div>
 
                     <!-- Ward (Direct Selector: auto-filled on GPS, manually editable anytime) -->
                     <div class="col-md-3">
-                        <label class="form-label fw-semibold required" for="ward_id">Ward</label>
+                        <label class="form-label fw-semibold required" for="ward_id"><?= e(t('Ward')) ?></label>
                         <select class="form-select form-select-lg" id="ward_id" name="ward_id" required>
-                            <option value="">Select Ward</option>
+                            <option value=""><?= e(t('Select Ward')) ?></option>
                             <?php
                                 $zonesGroup = [];
                                 foreach ($wardsList as $w) {
@@ -636,9 +763,9 @@ include __DIR__ . '/includes/header.php';
 
                     <!-- Zone (Direct Selector: auto-filled on GPS or ward selection, manually editable anytime) -->
                     <div class="col-md-3">
-                        <label class="form-label fw-semibold required" for="zone_id">Zone</label>
+                        <label class="form-label fw-semibold required" for="zone_id"><?= e(t('Zone')) ?></label>
                         <select class="form-select form-select-lg" id="zone_id" name="zone_id" required>
-                            <option value="">Select Zone</option>
+                            <option value=""><?= e(t('Select Zone')) ?></option>
                             <?php
                                 $uniqueZones = [];
                                 foreach ($wardsList as $w) {
@@ -663,11 +790,11 @@ include __DIR__ . '/includes/header.php';
 
                     <!-- Door No / Building -->
                     <div class="col-md-6">
-                        <label class="form-label fw-semibold">Door No / Flat / Building / Plot No <span class="text-muted fw-normal">(Optional)</span></label>
-                        <input class="form-control" id="door_no" name="door_no" value="<?php echo e($old['door_no'] ?? ''); ?>" placeholder="e.g. Door No. 14-B, 2nd Floor">
+                        <label class="form-label fw-semibold"><?= e(t('Door No / Flat / Building / Plot No')) ?> <span class="text-muted fw-normal"><?= e(t('(Optional)')) ?></span></label>
+                        <input class="form-control" id="door_no" name="door_no" value="<?php echo e($old['door_no'] ?? ''); ?>" placeholder="<?= e(t('e.g. Door No. 14-B, 2nd Floor')) ?>">
                     </div>
 
-                    
+
                 </div>
             </div>
         </section>
@@ -675,68 +802,167 @@ include __DIR__ . '/includes/header.php';
         <!-- 3. Complaint Details Panel -->
         <section class="card border-0 shadow-sm mb-4">
             <div class="card-header bg-white py-3 border-bottom">
-                <h2 class="h5 fw-bold mb-0 text-primary"><i class="bi bi-chat-left-text-fill me-2"></i>3. Complaint Details</h2>
+                <h2 class="h5 fw-bold mb-0 text-primary"><i class="bi bi-chat-left-text-fill me-2"></i><?= e(t('3. Complaint Details')) ?></h2>
             </div>
             <div class="card-body p-4">
                 <div class="row g-3">
-                    <?php
-                        $currentPrimary = is_string($old['complaint_category_id'] ?? null)
-                            ? $old['complaint_category_id'] : '';
-                        $currentOther = is_string($old['other_category_id'] ?? null)
-                            ? $old['other_category_id'] : '';
-                    ?>
                     <div class="col-md-6">
-                        <label class="form-label fw-semibold required" for="complaint_category_id">Complaint Category</label>
+                        <?php
+                        $oldChoice = (string)($old['complaint_category_id'] ?? '');
+                        if ($oldChoice === 'other') $oldChoice = 'others';
+                        $oldOther = (int)($old['other_category_id'] ?? 0);
+                        // Preserve an existing category after form validation.
+                        $oldActual = $oldChoice === 'others' ? $oldOther : (int)$oldChoice;
+                        $showOthers = $oldChoice === 'others' || ($oldActual > 0 && !isset($mainCategoryIds[$oldActual]));
+                        ?>
+                        <label class="form-label fw-semibold required" for="complaint_category_id"> <?= e(t('Complaint Category')) ?></label>
                         <select class="form-select form-select-lg" id="complaint_category_id" name="complaint_category_id" required>
-                            <option value="">Select complaint category</option>
-                            <?php foreach ($preferredCategories as $id => $categoryOption): ?>
-                                <option value="<?php echo $id; ?>" <?php echo $currentPrimary === (string)$id ? 'selected' : ''; ?>>
-                                    <?php echo e($categoryOption['category_name']); ?>
-                                </option>
+                            <option value=""><?= e(t('Select complaint category')) ?></option>
+                            <?php foreach ($mainCategories as $item):
+                                $label = $item['category_name'];
+                            ?>
+                                <option value="<?php echo (int)$item['id']; ?>" <?php echo (!$showOthers && $oldActual === (int)$item['id']) ? 'selected' : ''; ?>><?php echo e(t((string)$label)); ?></option>
                             <?php endforeach; ?>
-                            <?php if ($otherCategories): ?>
-                                <option value="other" <?php echo $currentPrimary === 'other' ? 'selected' : ''; ?>>Others</option>
-                            <?php endif; ?>
+                            <option value="others" <?php echo $showOthers ? 'selected' : ''; ?>>Others</option>
                         </select>
-                        <div class="form-text small">
-                            <?php echo $categoryLoadFailed ? 'Category data unavailable; please reload.' : 'Choose a common complaint category or select Others.'; ?>
-                        </div>
-                    </div>
-                    <div class="col-12" id="other-category-panel">
-                        <div class="col-md-6">
-                            <label class="form-label fw-semibold required" for="other_category_id">Select Other Complaint Category</label>
-                            <input class="form-control mb-2" type="search" id="other-category-search"
-                                   placeholder="Search categories..." aria-label="Search other complaint categories" autocomplete="off">
-                            <select class="form-select form-select-lg" name="other_category_id" id="other_category_id">
-                                <option value="">Select complaint category</option>
-                                <?php foreach ($otherCategories as $id => $categoryOption): ?>
-                                    <option value="<?php echo $id; ?>" <?php echo $currentOther === (string)$id ? 'selected' : ''; ?>>
-                                        <?php echo e($categoryOption['display_name']); ?>
-                                    </option>
+                        <div class="form-text small" id="complaint-category-help"><?php echo e(t($categoryLoadFailed ? 'Category data unavailable; please reload the page.' : 'Choose a common complaint category or select Others.')); ?></div>
+                        <div id="other-category-wrap" class="mt-3" <?php echo $showOthers ? '' : 'hidden'; ?>>
+                            <label class="form-label fw-semibold required" for="other_category_id"><?= e(t('Select Other Complaint Category')) ?></label>
+                            <select class="form-select form-select-lg" id="other_category_id" name="other_category_id" <?php echo $showOthers ? 'required' : 'disabled'; ?>>
+                                <option value=""><?= e(t('Select complaint category')) ?></option>
+                                <?php foreach ($remainingCategories as $item):
+                                    $label = $item['category_name'];
+                                ?>
+                                    <option value="<?php echo (int)$item['id']; ?>" <?php echo ($showOthers && $oldActual === (int)$item['id']) ? 'selected' : ''; ?>><?php echo e(t((string)$label) . (($categoryNameCounts[$normalizeCategory($label)] ?? 0) > 1 ? ' — ' . t((string)$item['department_name']) . ' (#' . (int)$item['id'] . ')' : '')); ?></option>
                                 <?php endforeach; ?>
                             </select>
-                            <div class="form-text small" id="other-category-count" aria-live="polite"><?php echo count($otherCategories); ?> categories found</div>
+                            <div id="other-category-picker" class="position-relative" hidden>
+                                <button type="button" id="other-category-toggle" class="form-select form-select-lg text-start text-wrap" aria-expanded="false" aria-controls="other-category-menu"><?= e(t('Select complaint category')) ?></button>
+                                <div id="other-category-menu" class="position-absolute start-0 end-0 bg-white border rounded shadow p-2 mt-1" style="z-index:1050" hidden>
+                                    <div class="input-group mb-2">
+                                        <span class="input-group-text bg-light"><i class="bi bi-search" aria-hidden="true"></i></span>
+                                        <input type="search" class="form-control" id="other_category_search" aria-label="<?= e(t('Search other complaint categories')) ?>" placeholder="<?= e(t('Search categories...')) ?>" autocomplete="off">
+                                    </div>
+                                    <div id="other-category-results" style="max-height:240px;overflow-y:auto" role="group" aria-label="<?= e(t('Matching complaint categories')) ?>"></div>
+                                    <div id="other-category-count" class="small text-muted px-2 pt-1" aria-live="polite"></div>
+                                </div>
+                            </div>
                         </div>
+                        <script>
+                        (() => {
+                            const main = document.getElementById('complaint_category_id');
+                            const other = document.getElementById('other_category_id');
+                            const wrap = document.getElementById('other-category-wrap');
+                            const picker = document.getElementById('other-category-picker');
+                            const toggle = document.getElementById('other-category-toggle');
+                            const menu = document.getElementById('other-category-menu');
+                            const search = document.getElementById('other_category_search');
+                            const results = document.getElementById('other-category-results');
+                            const count = document.getElementById('other-category-count');
+                            const options = Array.from(other.options).slice(1);
+                            const initialValue = other.value;
+                            other.hidden = true;
+                            other.style.display = 'none';
+                            other.tabIndex = -1;
+                            picker.hidden = false;
+                            document.querySelector('label[for="other_category_id"]').htmlFor = toggle.id;
+                            function updateLabel() {
+                                toggle.textContent = other.value ? other.selectedOptions[0].textContent : 'Select complaint category';
+                                toggle.classList.toggle('is-invalid', false);
+                            }
+                            function close(focus = false) {
+                                menu.hidden = true;
+                                toggle.setAttribute('aria-expanded', 'false');
+                                if (focus) toggle.focus();
+                            }
+                            function render() {
+                                const query = search.value.trim().toLowerCase();
+                                const matches = options.filter(o => o.textContent.toLowerCase().includes(query));
+                                results.replaceChildren();
+                                matches.forEach(o => {
+                                    const button = document.createElement('button');
+                                    button.type = 'button';
+                                    button.className = 'btn btn-light w-100 text-start text-wrap mb-1' + (other.value === o.value ? ' active' : '');
+                                    button.textContent = o.textContent;
+                                    button.addEventListener('click', () => {
+                                        other.value = o.value;
+                                        other.dispatchEvent(new Event('change', {bubbles:true}));
+                                        updateLabel();
+                                        close(true);
+                                    });
+                                    results.append(button);
+                                });
+                                count.textContent = matches.length ? matches.length + ' categories found' : 'No matching categories';
+                            }
+                            function open() {
+                                if (other.disabled) return;
+                                search.value = '';
+                                render();
+                                menu.hidden = false;
+                                toggle.setAttribute('aria-expanded', 'true');
+                                search.focus();
+                            }
+                            function sync() {
+                                const visible = main.value === 'others';
+                                wrap.hidden = !visible;
+                                other.disabled = !visible;
+                                other.required = visible;
+                                toggle.disabled = !visible;
+                                close();
+                                updateLabel();
+                            }
+                            toggle.addEventListener('click', () => menu.hidden ? open() : close());
+                            search.addEventListener('input', render);
+                            picker.addEventListener('keydown', event => {
+                                if (event.key === 'Escape') { event.preventDefault(); close(true); }
+                                if (menu.hidden) return;
+                                const buttons = Array.from(results.querySelectorAll('button'));
+                                const index = buttons.indexOf(document.activeElement);
+                                if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                                    event.preventDefault();
+                                    const next = event.key === 'ArrowDown' ? index + 1 : index - 1;
+                                    if (next < 0) search.focus(); else buttons[Math.min(next, buttons.length-1)]?.focus();
+                                }
+                                if (event.key === 'Enter' && event.target === search) {
+                                    event.preventDefault();
+                                    if (buttons.length === 1) buttons[0].click();
+                                    else buttons[0]?.focus();
+                                }
+                            });
+                            document.addEventListener('click', event => { if (!picker.contains(event.target)) close(); });
+                            picker.addEventListener('focusout', event => { if (event.relatedTarget && !picker.contains(event.relatedTarget)) close(); });
+                            other.addEventListener('invalid', event => {
+                                event.preventDefault();
+                                toggle.classList.add('is-invalid');
+                                open();
+                            });
+                            main.addEventListener('change', sync);
+                            main.form.addEventListener('reset', () => setTimeout(() => {
+                                other.value = initialValue;
+                                sync();
+                            }, 0));
+                            sync();
+                        })();
+                        </script>
                     </div>
-                    <noscript><p class="small text-muted">If Others is selected, choose an original category in the second list. Search requires JavaScript.</p></noscript>
 
                     <!-- Single Complaint Description with Voice Input Button -->
                     <div class="col-12">
                         <div class="d-flex justify-content-between align-items-center mb-2">
-                            <label class="form-label fw-semibold required mb-0">Complaint Description</label>
+                            <label class="form-label fw-semibold required mb-0"><?= e(t('Complaint Description')) ?></label>
                             <button type="button" class="btn btn-outline-primary btn-sm fw-semibold shadow-sm" data-bs-toggle="modal" data-bs-target="#voiceInputModal">
-                                <i class="bi bi-mic-fill me-1 text-danger"></i> Voice Input
+                                <i class="bi bi-mic-fill me-1 text-danger"></i> <?= e(t('Voice Input')) ?>
                             </button>
                         </div>
                         <textarea class="form-control" id="complaint_description" name="description" rows="4"
-                                  placeholder="Describe findings, observations, and issues noted during inspection or grievance..." required><?php echo e($old['description'] ?? ($old['description_english'] ?? '')); ?></textarea>
-                        <div class="form-text small">Type your complaint or click <strong>Voice Input</strong> to speak in English or Tamil.</div>
+                                  placeholder="<?= e(t('Describe findings, observations, and issues noted during inspection or grievance...')) ?>" required><?php echo e($old['description'] ?? ($old['description_english'] ?? '')); ?></textarea>
+                        <div class="form-text small"><?= e(t('Type your complaint or click')) ?> <strong><?= e(t('Voice Input')) ?></strong> <?= e(t('to speak in English or Tamil.')) ?></div>
                     </div>
                    <!-- Assessment No -->
                     <div class="col-md-6">
-                        <label class="form-label fw-semibold">Assessment No <span class="text-muted fw-normal">(Optional)</span></label>
-                        <input class="form-control" name="assessment_no" value="<?php echo e($old['assessment_no'] ?? ''); ?>" placeholder="Enter assessment / tax number if available">
-                    </div> 
+                        <label class="form-label fw-semibold"><?= e(t('Assessment No')) ?> <span class="text-muted fw-normal"><?= e(t('(Optional)')) ?></span></label>
+                        <input class="form-control" name="assessment_no" value="<?php echo e($old['assessment_no'] ?? ''); ?>" placeholder="<?= e(t('Enter assessment / tax number if available')) ?>">
+                    </div>
                 </div>
             </div>
         </section>
@@ -744,50 +970,50 @@ include __DIR__ . '/includes/header.php';
         <!-- 4. Multiple Attachments & Security Panel -->
         <section class="card border-0 shadow-sm mb-4">
             <div class="card-header bg-white py-3 border-bottom">
-                <h2 class="h5 fw-bold mb-0 text-primary"><i class="bi bi-paperclip me-2"></i>4. Attachments &amp; Verification</h2>
+                <h2 class="h5 fw-bold mb-0 text-primary"><i class="bi bi-paperclip me-2"></i><?= e(t('4. Attachments & Verification')) ?></h2>
             </div>
             <div class="card-body p-4">
                 <div class="row g-4">
                     <!-- Single Multiple-File Dropzone -->
                     <div class="col-lg-7">
-                        <label class="form-label fw-semibold mb-2">Upload Files &amp; Photos</label>
+                        <label class="form-label fw-semibold mb-2"><?= e(t('Upload Files, Photos & Videos')) ?></label>
                         <div class="file-dropzone border border-2 border-dashed rounded p-4 text-center bg-light" id="dropzoneContainer" style="cursor: pointer; transition: all 0.2s ease;">
                             <div class="mb-2"><i class="bi bi-cloud-arrow-up-fill text-primary display-5"></i></div>
-                            <h6 class="fw-bold mb-1">Click to browse or drag &amp; drop files here</h6>
+                            <h6 class="fw-bold mb-1"><?= e(t('Click to browse or drag & drop files here')) ?></h6>
                             <p class="text-muted small mb-3">
-                                Supported formats: <strong>PDF, DOC, DOCX, XLS, XLSX, JPG, JPEG, PNG</strong><br>
-                                Maximum <strong>5 files</strong>, up to <strong>5 MB</strong> each.
+                                <?= e(t('Supported formats:')) ?> <strong>PDF, DOC, DOCX, XLS, XLSX, JPG, JPEG, PNG, MP4, MOV, WEBM</strong><br>
+                                <?= e(t('Maximum')) ?> <strong><?= e(t('5 files')) ?></strong>. <?= e(t('Documents/photos up to')) ?> <strong>5 MB</strong> <?= e(t('each.')) ?><br><?= e(t('Videos up to')) ?> <strong>20 MB</strong> <?= e(t('before compression, maximum')) ?> <strong><?= e(t('40 seconds')) ?></strong>.<br><?= e(t('Videos are compressed to at most half their original size on submission.')) ?>
                             </p>
                             <button type="button" class="btn btn-outline-primary btn-sm px-4 fw-semibold" id="browseFilesBtn">
-                                <i class="bi bi-folder2-open me-1"></i> Browse Files
+                                <i class="bi bi-folder2-open me-1"></i> <?= e(t('Browse Files')) ?>
                             </button>
                             <input type="file" id="complaint_attachments" name="attachments[]" multiple class="d-none"
-                                   accept=".pdf,.png,.jpg,.jpeg,.doc,.docx,.xls,.xlsx">
+                                   accept=".pdf,.png,.jpg,.jpeg,.doc,.docx,.xls,.xlsx,.mp4,.mov,.webm">
                         </div>
 
                         <!-- Live File Previews -->
                         <div id="fileListPreview" class="mt-3"></div>
                     </div>
 
-                    <?php if ($requiresComplaintCaptcha): ?>
+<?php if ($requiresComplaintCaptcha): ?>
                     <!-- Captcha Section -->
                     <div class="col-lg-5">
-                        <label class="form-label fw-semibold mb-2">Security Verification</label>
+                        <label class="form-label fw-semibold mb-2"><?= e(t('Security Verification')) ?></label>
                         <div class="p-3 bg-light rounded border">
                             <div class="mb-3">
-                                <label class="form-label small text-muted mb-1">Security Code</label>
+                                <label class="form-label small text-muted mb-1"><?= e(t('Security Code')) ?></label>
                                 <div class="p-3 bg-white text-center rounded border font-monospace fs-3 fw-bold tracking-wider text-primary shadow-sm" style="letter-spacing: 6px;">
                                     <?php echo e($_SESSION['complaint_captcha']); ?>
                                 </div>
                             </div>
                             <div>
-                                <label class="form-label fw-semibold required">Enter Above Code</label>
-                                <input class="form-control form-control-lg" name="captcha_answer" placeholder="Type the characters above" autocomplete="off" required>
-                                <div class="form-text small">Case-insensitive verification.</div>
+                                <label class="form-label fw-semibold required"><?= e(t('Enter Above Code')) ?></label>
+                                <input class="form-control form-control-lg" name="captcha_answer" placeholder="<?= e(t('Type the characters above')) ?>" autocomplete="off" required>
+                                <div class="form-text small"><?= e(t('Case-insensitive verification.')) ?></div>
                             </div>
                         </div>
-                    </div><?php endif; ?>
-</div>
+                    </div>
+<?php endif; ?>
                 </div>
             </div>
         </section>
@@ -795,10 +1021,10 @@ include __DIR__ . '/includes/header.php';
         <!-- Submit Actions -->
         <div class="d-flex flex-wrap gap-3">
             <button class="btn btn-primary btn-lg px-5 fw-bold shadow" type="submit">
-                <i class="bi bi-send-check-fill me-2"></i> Submit Complaint
+                <i class="bi bi-send-check-fill me-2"></i> <?= e(t('Submit Complaint')) ?>
             </button>
             <button class="btn btn-outline-secondary btn-lg px-4" type="reset">
-                <i class="bi bi-arrow-counterclockwise me-1"></i> Clear Form
+                <i class="bi bi-arrow-counterclockwise me-1"></i> <?= e(t('Clear Form')) ?>
             </button>
         </div>
     </form>
@@ -812,14 +1038,14 @@ include __DIR__ . '/includes/header.php';
         <div class="modal-content border-0 shadow">
             <div class="modal-header border-bottom py-3">
                 <h5 class="modal-title fw-bold" id="voiceInputModalLabel">
-                    <i class="bi bi-pencil-fill text-dark me-2"></i>Voice Input &amp; Recording
+                    <i class="bi bi-pencil-fill text-dark me-2"></i><?= e(t('Voice Input & Recording')) ?>
                 </h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="<?= e(t('Close')) ?>"></button>
             </div>
             <div class="modal-body p-4">
                 <!-- Select Language -->
                 <div class="mb-3">
-                    <label class="form-label fw-semibold small text-muted mb-1">Select Language:</label>
+                    <label class="form-label fw-semibold small text-muted mb-1"><?= e(t('Select Language:')) ?></label>
                     <select class="form-select form-select-lg" id="voiceLangSelect">
                         <option value="en-IN" selected>English (India)</option>
                         <option value="ta-IN">Tamil (தமிழ்)</option>
@@ -828,27 +1054,27 @@ include __DIR__ . '/includes/header.php';
 
                 <!-- Status indicator -->
                 <div class="d-flex justify-content-between align-items-center mb-2">
-                    <span class="small fw-semibold text-muted" id="voiceStatusText">Click Re-record or speak into your microphone...</span>
-                    <span class="badge bg-secondary" id="voiceStatusBadge">Idle</span>
+                    <span class="small fw-semibold text-muted" id="voiceStatusText"><?= e(t('Click Re-record or speak into your microphone...')) ?></span>
+                    <span class="badge bg-secondary" id="voiceStatusBadge"><?= e(t('Idle')) ?></span>
                 </div>
 
                 <!-- Transcribed Text Box -->
                 <div class="mb-3">
-                    <label class="form-label fw-semibold small text-muted mb-1">Transcribed Text:</label>
+                    <label class="form-label fw-semibold small text-muted mb-1"><?= e(t('Transcribed Text:')) ?></label>
                     <textarea class="form-control" id="voiceTranscribedText" rows="6"
                               placeholder="Your speech will appear here..."></textarea>
                 </div>
             </div>
             <div class="modal-footer border-top py-2 d-flex justify-content-between">
                 <button type="button" class="btn btn-outline-primary" id="btnVoiceReRecord">
-                    <i class="bi bi-arrow-counterclockwise me-1"></i> Re-record
+                    <i class="bi bi-arrow-counterclockwise me-1"></i> <?= e(t('Re-record')) ?>
                 </button>
                 <div class="d-flex gap-2">
                     <button type="button" class="btn btn-primary fw-semibold" id="btnVoiceUseText">
-                        <i class="bi bi-check-lg me-1"></i> Use Text
+                        <i class="bi bi-check-lg me-1"></i> <?= e(t('Use Text')) ?>
                     </button>
                     <button type="button" class="btn btn-success fw-semibold" id="btnVoiceSaveRecording">
-                        <i class="bi bi-save me-1"></i> Save Recording
+                        <i class="bi bi-save me-1"></i> <?= e(t('Save Recording')) ?>
                     </button>
                 </div>
             </div>
@@ -856,6 +1082,378 @@ include __DIR__ . '/includes/header.php';
     </div>
 </div>
 
+<script type="application/json" id="complaint-locality-data"><?php echo json_encode($localities, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE); ?></script>
+<script src="<?php echo e(url('assets/data/ward_boundaries.js?v=20261124')); ?>"></script>
+<script>
+(() => {
+    'use strict';
+    const $ = id => document.getElementById(id);
+    const form = $('newComplaintForm'), location = $('location_name'), ward = $('ward_id'), zone = $('zone_id');
+    const lat = $('latitude'), lon = $('longitude'), detect = $('use-complaint-location'), status = $('complaint-location-status');
+    const localityRows = JSON.parse($('complaint-locality-data').textContent || '[]') || [];
+    const localityMap = new Map();
+    const key = s => String(s).trim().toLocaleLowerCase();
+    for (const row of localityRows) {
+        const k = key(row.name);
+        if (!localityMap.has(k)) localityMap.set(k, {name: row.name, wards: new Set()});
+        localityMap.get(k).wards.add(String(row.ward_id));
+    }
+    const suggestions = $('complaint-localities');
+
+    function syncZone() {
+        zone.value = ward.selectedOptions[0]?.dataset.zoneId || '';
+    }
+
+    function selectWard(id) {
+        if (![...ward.options].some(o => o.value === String(id))) return false;
+        ward.value = String(id);
+        syncZone();
+        return true;
+    }
+
+    let locationRevision = 0, gpsGeneration = 0;
+
+    function invalidateGps() {
+        gpsGeneration++;
+        lat.value = '';
+        lon.value = '';
+    }
+
+    let visibleRows = [];
+    let activeIndex = -1;
+    let selectedLocality = null;
+
+    function hideSuggestions() {
+        suggestions.classList.remove('show');
+        suggestions.replaceChildren();
+        location.setAttribute('aria-expanded', 'false');
+        location.removeAttribute('aria-activedescendant');
+        visibleRows = [];
+        activeIndex = -1;
+    }
+
+    function chooseLocality(row) {
+        if (!selectWard(row.ward_id)) return;
+
+        locationRevision++;
+        invalidateGps();
+
+        location.value = row.name;
+        selectedLocality = row;
+
+        if (status) status.style.display = 'none';
+
+        $('locality-help').textContent =
+            'Ward and Zone matched from the existing locality master. Please verify.';
+
+        hideSuggestions();
+        location.focus();
+    }
+
+    function showSuggestions() {
+        hideSuggestions();
+
+        const query = key(location.value);
+
+        if (!query) return;
+
+        const wardQuery = query.match(/^(?:ward\s*[-(]?\s*)?([0-9]{1,2})\s*\)?$/i);
+const wardNumber = wardQuery ? Number(wardQuery[1]) : 0;
+
+const matchRank = row => {
+    const name = key(row.name);
+    const wardLabel = key(row.ward_no);
+    const wardDigits = wardLabel.replace(/\D/g, '');
+
+    if (name.startsWith(query)) return 0;
+
+    if (
+        wardNumber >= 1 &&
+        wardNumber <= 60 &&
+        Number(wardDigits) === wardNumber
+    ) return 1;
+
+    if (name.includes(query)) return 2;
+    if (wardLabel.includes(query)) return 3;
+
+    return -1;
+};
+
+visibleRows = localityRows
+    .map(row => ({row, rank: matchRank(row)}))
+    .filter(item => item.rank >= 0)
+    .sort((a, b) =>
+        a.rank - b.rank ||
+        key(a.row.name).localeCompare(key(b.row.name)) ||
+        String(a.row.ward_no).localeCompare(String(b.row.ward_no))
+    )
+    .map(item => item.row);
+
+        if (!visibleRows.length) return;
+
+        visibleRows.forEach((row, index) => {
+            const item = document.createElement('div');
+
+            item.className = 'dropdown-item text-wrap';
+            item.style.cursor = 'pointer';
+            item.id = 'locality-option-' + index;
+            item.setAttribute('role', 'option');
+            item.setAttribute('aria-selected', 'false');
+
+            item.textContent =
+                row.name + ' (' + row.ward_no + ')';
+
+            item.addEventListener('mousedown', e => {
+                e.preventDefault();
+            });
+
+            item.addEventListener('click', () => {
+                chooseLocality(row);
+            });
+
+            suggestions.appendChild(item);
+        });
+
+        suggestions.classList.add('show');
+        location.setAttribute('aria-expanded', 'true');
+    }
+
+    location.addEventListener('input', () => {
+        locationRevision++;
+        selectedLocality = null;
+        showSuggestions();
+    });
+
+    location.addEventListener('keydown', e => {
+        if (e.key === 'Escape') {
+            hideSuggestions();
+            return;
+        }
+
+        if (!visibleRows.length) return;
+
+        const items = suggestions.querySelectorAll('[role="option"]');
+
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+            e.preventDefault();
+
+            const step = e.key === 'ArrowDown' ? 1 : -1;
+
+            activeIndex = activeIndex < 0
+                ? (step === 1 ? 0 : items.length - 1)
+                : (activeIndex + step + items.length) % items.length;
+
+            items.forEach((item, i) => {
+                item.classList.toggle('active', i === activeIndex);
+                item.setAttribute('aria-selected', String(i === activeIndex));
+            });
+
+            location.setAttribute(
+                'aria-activedescendant',
+                items[activeIndex].id
+            );
+
+            items[activeIndex].scrollIntoView({block: 'nearest'});
+        }
+
+        if (e.key === 'Enter' && activeIndex >= 0) {
+            e.preventDefault();
+            chooseLocality(visibleRows[activeIndex]);
+        }
+    });
+
+    location.addEventListener('blur', () => {
+        setTimeout(() => {
+            if (document.activeElement !== location) hideSuggestions();
+        }, 180);
+    });
+
+    form?.addEventListener('reset', () => {
+        locationRevision++;
+        selectedLocality = null;
+        hideSuggestions();
+    });
+
+    location.addEventListener('change', () => {
+        if (selectedLocality &&
+            key(selectedLocality.name) === key(location.value)) return;
+
+        const match = localityMap.get(key(location.value));
+
+        if (match?.wards.size === 1) {
+            const id = [...match.wards][0];
+
+            if (ward.value !== id) invalidateGps();
+
+            selectWard(id);
+
+            $('locality-help').textContent =
+                'Ward and Zone matched from the existing locality master. Please verify.';
+        } else if (match?.wards.size > 1) {
+            $('locality-help').textContent =
+                'This locality exists in multiple wards. Please select your correct Ward.';
+        } else {
+            $('locality-help').textContent =
+                'Please verify your Ward and Zone manually.';
+        }
+    });
+
+    ward.addEventListener('change', () => { locationRevision++; invalidateGps(); syncZone(); });
+    zone.addEventListener('change', () => {
+        locationRevision++; invalidateGps();
+        if (ward.selectedOptions[0]?.dataset.zoneId !== zone.value) ward.value = '';
+    });
+    function showStatus(message, type = 'info') {
+        status.className = 'alert alert-' + type + ' py-2 px-3 small mb-3';
+        status.textContent = message; status.style.display = 'block';
+    }
+    function inside(point, ring) {
+        let hit = false;
+        for (let i=0,j=ring.length-1;i<ring.length;j=i++) {
+            const [x,y] = ring[i], [xx,yy] = ring[j];
+            if ((y>point[1]) !== (yy>point[1]) && point[0] < (xx-x)*(point[1]-y)/(yy-y)+x) hit=!hit;
+        }
+        return hit;
+    }
+    function gisWard(latitude, longitude) {
+        if (typeof WARD_GEOJSON === 'undefined') return '';
+        for (const f of WARD_GEOJSON.features || []) {
+            const g = f.geometry; if (!g) continue;
+            const polygons = g.type === 'Polygon' ? [g.coordinates] : g.type === 'MultiPolygon' ? g.coordinates : [];
+            if (polygons.some(p => p[0] && inside([longitude,latitude],p[0]) && !p.slice(1).some(r => inside([longitude,latitude],r)))) {
+                const n = parseInt(f.properties?.Ward_Numbe || f.properties?.Name,10);
+                return [...ward.options].find(o => Number(o.dataset.wardNo?.match(/\d+/)?.[0]) === n)?.value || '';
+            }
+        }
+        return '';
+    }
+    let busy = false;
+    async function capture() {
+        if (busy) return;
+        if (!navigator.geolocation) return showStatus('GPS unavailable. Enter locality and select Ward manually.','warning');
+        busy = true; detect.disabled = true;
+        const generation = ++gpsGeneration, revision = locationRevision;
+        showStatus('Capturing GPS location…');
+        try {
+            const pos = await new Promise((resolve,reject) => navigator.geolocation.getCurrentPosition(resolve,reject,{enableHighAccuracy:true,timeout:15000,maximumAge:0}));
+            if (generation !== gpsGeneration || revision !== locationRevision) return;
+            const c = pos.coords; lat.value=c.latitude.toFixed(7); lon.value=c.longitude.toFixed(7);
+            const localWard = gisWard(c.latitude,c.longitude);
+            if (localWard) selectWard(localWard);
+            const body = new FormData();
+            body.append('latitude',String(c.latitude)); body.append('longitude',String(c.longitude)); body.append('accuracy',String(c.accuracy));
+            body.append('csrf_token',form.querySelector('[name="csrf_token"]')?.value || document.querySelector('meta[name="csrf-token"]')?.content || '');
+            const controller = new AbortController(); const timer = setTimeout(() => controller.abort(),15000);
+            let data;
+            try {
+                const response = await fetch(new URL('ajax/street-gps.php', window.location.href).href,{method:'POST',body,credentials:'same-origin',signal:controller.signal});
+                data = await response.json();
+            } finally { clearTimeout(timer); }
+            if (generation !== gpsGeneration || revision !== locationRevision) return;
+            if (data.ok && data.ward_id && data.confident !== false && !localWard) selectWard(data.ward_id);
+            const address = data.ok ? String(data.locality || data.display_name || '').trim() : '';
+            if (address && !location.value.trim()) location.value = address;
+            if (data.ok && (localWard || (data.ward_id && data.confident !== false))) {
+                showStatus(address ? 'GPS captured. Verify locality, Ward and Zone before submitting.' : 'GPS matched a Ward. Please enter your exact locality or landmark.',address?'success':'warning');
+            } else showStatus('GPS captured. '+(data.message || 'Please verify locality, Ward and Zone manually.'),'warning');
+        } catch (e) {
+            if (generation === gpsGeneration) showStatus(e.code === 1 ? 'Location permission denied. Enter locality and Ward manually.' : 'GPS or address lookup unavailable. Enter locality and verify Ward manually.','warning');
+        } finally { busy=false; detect.disabled=false; }
+    }
+    detect.addEventListener('click',capture);
+    if (ward.value) syncZone();
+    // Capture is user-triggered so an existing complaint location is never overwritten on load.
+
+    const modal = $('voiceInputModal'), transcript = $('voiceTranscribedText'), desc = $('complaint_description');
+    const lang = $('voiceLangSelect'), badge = $('voiceStatusBadge'), voiceStatus = $('voiceStatusText');
+    const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    let active = null, applied = false, opened = false;
+    function voiceState(message, state, color) { voiceStatus.textContent=message; badge.textContent=state; badge.className='badge bg-'+color; }
+    function cancelVoice() {
+        const previous=active; active=null;
+        if (previous) { previous.onresult=null; previous.onend=null; previous.onerror=null; previous.onstart=null; try { previous.abort(); } catch (_) {} }
+    }
+    function startVoice() {
+        cancelVoice(); transcript.value=''; applied=false;
+        if (!Recognition) return voiceState('Voice input is unavailable in this browser. Please type or use Chrome / Edge.','Unavailable','secondary');
+        const rec = new Recognition(); active=rec;
+        rec.lang=lang.value; rec.continuous=true; rec.interimResults=true; rec.maxAlternatives=1;
+        rec.onstart=()=>{if(active===rec) voiceState('Speak into your microphone.','Listening','danger');};
+        rec.onresult=event=>{
+            if(active!==rec) return;
+            // Results are cumulative; rebuild from each indexed result instead of appending it repeatedly.
+            transcript.value=Array.from(event.results,r=>r[0].transcript.trim()).filter(Boolean).join(' ');
+        };
+        rec.onerror=event=>{if(active===rec) {active=null; voiceState('Voice input: '+event.error+'. Click Re-record to retry.','Paused','secondary');}};
+        rec.onend=()=>{if(active===rec){active=null;voiceState('Review the text or click Re-record.','Ready','success');}};
+        try { rec.start(); } catch(e) {active=null;voiceState('Unable to start microphone. Click Re-record.','Paused','secondary');}
+    }
+    modal.addEventListener('shown.bs.modal',()=>{opened=true;startVoice();});
+    modal.addEventListener('hide.bs.modal',()=>{opened=false;cancelVoice();});
+    lang.addEventListener('change',()=>{if(opened)startVoice();});
+    $('btnVoiceReRecord').addEventListener('click',startVoice);
+    function useVoice() {
+        if(applied) return;
+        const text=transcript.value.trim(); if(!text) return voiceState('No text recorded. Speak or type your text.','Idle','secondary');
+        applied=true; cancelVoice(); desc.value=[desc.value.trim(),text].filter(Boolean).join('\n');
+        transcript.value=''; window.bootstrap?.Modal.getInstance(modal)?.hide();
+    }
+    $('btnVoiceUseText').addEventListener('click',useVoice);
+    $('btnVoiceSaveRecording').addEventListener('click',useVoice);
+
+    // Preserve multiple attachment selection, validation, preview and removal.
+    const files=$('complaint_attachments'), drop=$('dropzoneContainer'), preview=$('fileListPreview');
+    let selected=[];
+    function renderFiles() {
+        const transfer=new DataTransfer(); selected.forEach(f=>transfer.items.add(f)); files.files=transfer.files;
+        preview.replaceChildren();
+        selected.forEach((f,i)=>{
+            const row=document.createElement('div'); row.className='d-flex align-items-center justify-content-between border rounded p-2 mb-2';
+            const label=document.createElement('span'); label.className='small text-break'; label.textContent=f.name+' ('+(f.size/1024/1024).toFixed(2)+' MB)';
+            const remove=document.createElement('button'); remove.type='button'; remove.className='btn btn-sm btn-outline-danger'; remove.textContent='Remove';
+            remove.addEventListener('click',()=>{selected.splice(i,1);renderFiles();}); row.append(label,remove);preview.append(row);
+        });
+    }
+    let attachmentBusy=false;
+    function videoDuration(file) {
+        return new Promise((resolve,reject)=>{
+            const video=document.createElement('video'), source=URL.createObjectURL(file);
+            const finish=(ok)=>{clearTimeout(timer);const duration=video.duration;video.removeAttribute('src');video.load();URL.revokeObjectURL(source);ok?resolve(duration):reject(new Error('Cannot read video duration.'));};
+            const timer=setTimeout(()=>finish(false),8000);
+            video.preload='metadata'; video.onloadedmetadata=()=>finish(true);video.onerror=()=>finish(false);video.src=source;
+        });
+    }
+    async function addFiles(incoming) {
+        const batch=Array.from(incoming);
+        if(attachmentBusy){renderFiles();return;}
+        attachmentBusy=true;
+        const submit=form.querySelector('button[type="submit"]'); submit.disabled=true;
+        try {
+        const errors=[];
+        for(const f of batch) {
+            if(selected.some(x=>x.name===f.name&&x.size===f.size&&x.lastModified===f.lastModified))continue;
+            if(selected.length>=5){errors.push('Maximum 5 attachments allowed.');break;}
+            const isVideo=/\.(mp4|mov|webm)$/i.test(f.name);
+            if(isVideo){
+                if(f.size>20*1024*1024){errors.push(f.name+': video exceeds 20 MB.');continue;}
+                try {const duration=await videoDuration(f);if(Number.isFinite(duration)&&duration>40){errors.push(f.name+': video exceeds 40 seconds.');continue;}} catch(e) { /* Server FFprobe verifies formats the browser cannot play. */ }
+            } else if(!/\.(pdf|png|jpe?g|docx?|xlsx?)$/i.test(f.name)||f.size>5*1024*1024){errors.push(f.name+': unsupported format or larger than 5 MB.');continue;}
+            selected.push(f);
+        }
+        renderFiles(); if(errors.length)alert(errors.join('\n'));
+        } finally {attachmentBusy=false;submit.disabled=false;}
+    }
+    form.addEventListener('submit',e=>{if(attachmentBusy){e.preventDefault();return;} if(selected.some(f=>/\.(mp4|mov|webm)$/i.test(f.name)) && !e.defaultPrevented){const submit=form.querySelector('button[type="submit"]');submit.textContent='Uploading and compressing video…';submit.disabled=true;}});
+    $('browseFilesBtn').addEventListener('click',()=>files.click());
+    drop.addEventListener('click',e=>{if(e.target!==files&&!e.target.closest('button'))files.click();});
+    files.addEventListener('change',()=>addFiles(files.files));
+    for(const event of ['dragover','dragenter'])drop.addEventListener(event,e=>{e.preventDefault();drop.classList.add('border-primary');});
+    drop.addEventListener('dragleave',()=>drop.classList.remove('border-primary'));
+    drop.addEventListener('drop',e=>{e.preventDefault();drop.classList.remove('border-primary');addFiles(e.dataTransfer.files);});
+    form.addEventListener('reset',()=>{gpsGeneration++;locationRevision++;cancelVoice();selected=[];setTimeout(()=>{renderFiles();syncZone();status.style.display='none';},0);});
+})();
+
+</script>
 <?php if ($canSelectSubmissionSource): ?>
 <script>
 (function(){
@@ -882,57 +1480,5 @@ include __DIR__ . '/includes/header.php';
 })();
 </script>
 <?php endif; ?>
-<script>
-(function () {
-    const primary = document.getElementById('complaint_category_id');
-    const panel = document.getElementById('other-category-panel');
-    const other = document.getElementById('other_category_id');
-    const search = document.getElementById('other-category-search');
-    const count = document.getElementById('other-category-count');
-    if (!primary || !panel || !other || !search || !count) return;
-    const all = Array.from(other.options).slice(1).map(option => option.cloneNode(true));
-    function filterCategories() {
-        const query = search.value.trim().toLowerCase();
-        const selected = other.value;
-        const matches = all.filter(option => option.textContent.toLowerCase().includes(query));
-        const placeholder = new Option('Select complaint category', '');
-        other.replaceChildren(placeholder);
-        matches.forEach(option => other.appendChild(option.cloneNode(true)));
-        // Preserve an existing choice even while searching for a different one.
-        if (selected && !matches.some(option => option.value === selected)) {
-            const previous = all.find(option => option.value === selected);
-            if (previous) other.appendChild(previous.cloneNode(true));
-        }
-        other.value = selected;
-        count.textContent = matches.length + ' categories found';
-    }
-    function syncCategoryMode() {
-        const showOther = primary.value === 'other';
-        panel.hidden = !showOther;
-        other.disabled = !showOther;
-        other.required = showOther;
-        search.disabled = !showOther;
-        if (!showOther) {
-            other.value = '';
-            search.value = '';
-            filterCategories();
-        }
-    }
-    primary.addEventListener('change', syncCategoryMode);
-    search.addEventListener('input', filterCategories);
-    primary.form.addEventListener('reset', function () {
-        setTimeout(function () {
-            search.value = '';
-            other.replaceChildren(new Option('Select complaint category', ''), ...all.map(option => option.cloneNode(true)));
-            syncCategoryMode();
-            count.textContent = all.length + ' categories found';
-        }, 0);
-    });
-    syncCategoryMode();
-})();
-</script>
-
-<script src="<?php echo e(url('assets/data/ward_boundaries.js?v=20261124')); ?>"></script>
-<script src="<?php echo e(url('assets/js/street-gps.js?v=20261205-locality')); ?>" defer></script>
 
 <?php include __DIR__ . '/includes/footer.php'; ?>

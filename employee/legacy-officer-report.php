@@ -22,9 +22,14 @@ if ($ready) {
       ORDER BY lifetime_total DESC,o.id")->fetchAll(PDO::FETCH_ASSOC);
 }
 header('Cache-Control: no-store, private');
+if (($_GET['export'] ?? '') === 'print') {
+    require_once __DIR__ . '/../includes/report-print.php';
+    render_print_report($pageTitle, ['id'=>'Officer ID','officer_name'=>'Officer','designation'=>'Designation','current_total'=>'Current ownership','history_total'=>'Approved historical','lifetime_total'=>'Unique combined'], $rows, ['Scope'=>'Verified historical officer report'], $ready ? 'Unique per officer; totals across officers may overlap.' : 'Historical recovery migration is not installed.', [], ['current_total','history_total','lifetime_total']);
+}
 include __DIR__.'/../includes/employee-header.php';
 ?>
 <h1 class="h3">Historical Officer Report</h1>
+<a class="btn btn-outline-secondary mb-3" href="?export=print" target="_blank" rel="noopener">Print / PDF</a>
 <p class="text-muted">Approved legacy activity and current ownership. Unique per officer; totals across officers may overlap.</p>
 <a class="btn btn-outline-primary mb-3" href="<?=e(url('employee/officer-complaint-report.php'))?>">Current officer report</a>
 <?php if (!$ready): ?><div class="alert alert-info">Historical recovery migration is not installed.</div><?php else: ?>

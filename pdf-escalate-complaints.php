@@ -12,17 +12,38 @@ require_once __DIR__.'/includes/officer-authority.php';
 require_once __DIR__.'/includes/pdf-escalation-policy.php';
 require_once __DIR__.'/includes/officer-handover-proof.php';
 if (realpath(__FILE__) === realpath((string)($_SERVER['SCRIPT_FILENAME'] ?? ''))) {
-$execute=false;$expected=null;$complaintId=null;
+$execute=false;$liveExecute=false;$dryRun=false;$expected=null;$complaintId=null;
 foreach(array_slice($argv,1) as $arg){
     if($arg==='--execute'){$execute=true;continue;}
-    if($arg==='--dry-run')continue;
+    if($arg==='--live-execute'){$liveExecute=true;continue;}
+    if($arg==='--dry-run'){$dryRun=true;continue;}
     if(preg_match('/^--expect-db=([A-Za-z0-9_]+)$/D',$arg,$m)){$expected=$m[1];continue;}
     if(preg_match('/^--complaint-id=([1-9][0-9]*)$/D',$arg,$m)){$complaintId=(int)$m[1];continue;}
     fwrite(STDERR,"Invalid argument {$arg}\n");exit(2);
 }
+if (($execute && $liveExecute) || ($dryRun && ($execute || $liveExecute))) {
+    fwrite(STDERR,"Choose exactly one mode: --dry-run, --execute, or --live-execute.\n");exit(2);
+}
 if(!$expected){fwrite(STDERR,"Required --expect-db=<database>, including for dry-run.\n");exit(2);}
 $pdo=db();$dbName=(string)$pdo->query('SELECT DATABASE()')->fetchColumn();
-enforce_local_pdf_workflow($pdo,$expected,$execute);
+// Always validate the database first, including dry runs.
+enforce_local_pdf_workflow($pdo,$expected,false);
+$projectPath=strtolower(str_replace('\\','/',(string)realpath(__DIR__)));
+if ($liveExecute || $execute) {
+    $requiredPath=$liveExecute?'d:/xampp/htdocs/smartcitytiruppur':'d:/xampp/htdocs/test/smartcitytiruppur';
+    $machineHost = strtoupper((string)gethostname());
+    $databaseHost = strtoupper((string)$pdo->query('SELECT @@hostname')->fetchColumn());
+    $hostMatches = $liveExecute
+        ? ($machineHost === 'ICCCSERVER1' && $databaseHost === 'ICCCSERVER1')
+        : ($machineHost !== '' && $databaseHost !== '' && $machineHost !== 'ICCCSERVER1' && $databaseHost !== 'ICCCSERVER1');
+    if (!$hostMatches || $projectPath!==$requiredPath
+        || !in_array(strtolower((string)DB_HOST),['127.0.0.1','localhost','::1'],true)
+        || (!$liveExecute && APP_ENV!=='local')
+        || ($liveExecute && getenv('SMARTCITY_ENABLE_LIVE_ESCALATION')!=='1')) {
+        fwrite(STDERR,"Execution refused: wrong installation, database host or missing explicit live opt-in. No writes.\n");exit(2);
+    }
+}
+$execute=$execute||$liveExecute;
 $pdo->exec("SET SESSION time_zone = '+05:30'");
 }
 
@@ -207,8 +228,8 @@ else{
 $query.=' ORDER BY c.due_at ASC,c.id ASC';
 $stmt=$pdo->prepare($query);$stmt->execute($params);
 $rows=$stmt->fetchAll(PDO::FETCH_ASSOC);
-echo ($execute?'[LOCAL EXECUTE]':'[DRY RUN]')." DB={$dbName}, eligible_candidates=".count($rows)."\n";
-$locked=false;$applied=0;$maxTransitions=500;
+echo ($liveExecute?'[LIVE EXECUTE]':($execute?'[LOCAL EXECUTE]':'[DRY RUN]'))." DB={$dbName}, eligible_candidates=".count($rows)."\n";
+$locked=false;$applied=0;$maxTransitions=500;$errors=0;
 try {
     if($execute){
         $locked=((int)$pdo->query("SELECT GET_LOCK('smartcity_pdf_escalation',0)")->fetchColumn()===1);
@@ -258,11 +279,13 @@ try {
             echo '[ESCALATED] '.$fresh['reference_no'].' L'.$decision['next_level']."\n";
         } catch(Throwable $error){
             if($pdo->inTransaction())$pdo->rollBack();
+            $errors++;
             fwrite(STDERR,'[ERROR] '.$row['reference_no'].': '.$error->getMessage()."\n");
         }
     }
 } finally {
     if($locked)$pdo->query("SELECT RELEASE_LOCK('smartcity_pdf_escalation')");
 }
-echo "Completed: {$applied} local transitions. Auto-scheduling remains disabled.\n";
+echo "Completed: {$applied} transitions; errors={$errors}.\n";
+exit($errors>0?1:0);
 }

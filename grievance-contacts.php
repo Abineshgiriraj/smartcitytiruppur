@@ -46,47 +46,47 @@ $rows = $stmt->fetchAll();
 include __DIR__ . '/includes/header.php';
 ?>
 
-<section class="page-banner"><div class="container-xxl"><h1 class="fw-bold">Grievance Redressal Contacts</h1><p class="mb-0">Find officers responsible for a complaint category.</p></div></section>
+<section class="page-banner"><div class="container-xxl"><h1 class="fw-bold"><?= e(t('Grievance Redressal Contacts')) ?></h1><p class="mb-0"><?= e(t('Find officers responsible for a complaint category.')) ?></p></div></section>
 
 <div class="container-xxl py-5">
     <div class="card content-card p-4 mb-4">
         <form class="row g-3 align-items-end" method="get">
             <div class="col-md-5">
-                <label class="form-label">Department</label>
+                <label class="form-label"><?= e(t('Department')) ?></label>
                 <select class="form-select" name="department_id" onchange="this.form.submit()">
-                    <option value="">All Departments</option>
+                    <option value=""><?= e(t('All Departments')) ?></option>
                     <?php foreach ($departments as $department): ?>
                         <option value="<?php echo (int)$department['id']; ?>" <?php echo $departmentId === (int)$department['id'] ? 'selected' : ''; ?>>
-                            <?php echo e($department['department_name']); ?>
+                            <?php echo e(t($department['department_name'])); ?>
                         </option>
                     <?php endforeach; ?>
                 </select>
             </div>
             <div class="col-md-5">
-                <label class="form-label">Complaint Category</label>
+                <label class="form-label"><?= e(t('Complaint Category')) ?></label>
                 <select class="form-select" name="category_id">
-                    <option value="">All Categories</option>
+                    <option value=""><?= e(t('All Categories')) ?></option>
                     <?php foreach ($categories as $category): ?>
                         <option value="<?php echo (int)$category['id']; ?>" <?php echo $categoryId === (int)$category['id'] ? 'selected' : ''; ?>>
-                            <?php echo e($category['category_name']); ?>
+                            <?php echo e(t($category['category_name'])); ?>
                         </option>
                     <?php endforeach; ?>
                 </select>
             </div>
-            <div class="col-md-2"><button class="btn btn-primary w-100">Search</button></div>
+            <div class="col-md-2"><button class="btn btn-primary w-100"><?= e(t('Search')) ?></button></div>
         </form>
     </div>
 
     <div class="card content-card p-4">
         <div class="table-responsive">
             <table class="table table-bordered table-hover align-middle mb-0">
-                <thead class="table-dark"><tr><th>Department</th><th>Category</th><th>Ward</th><th>Officer</th><th>Mobile</th></tr></thead>
+                <thead class="table-dark"><tr><th><?= e(t('Department')) ?></th><th><?= e(t('Category')) ?></th><th><?= e(t('Ward')) ?></th><th><?= e(t('Officer')) ?></th><th><?= e(t('Mobile')) ?></th></tr></thead>
                 <tbody>
-                    <?php if (!$rows): ?><tr><td colspan="5" class="text-center text-muted py-4">No grievance contact mapping found.</td></tr><?php endif; ?>
+                    <?php if (!$rows): ?><tr><td colspan="5" class="text-center text-muted py-4"><?= e(t('No grievance contact mapping found.')) ?></td></tr><?php endif; ?>
                     <?php foreach ($rows as $row): ?>
                         <tr>
-                            <td><?php echo e($row['department_name']); ?></td>
-                            <td><?php echo e($row['category_name']); ?></td>
+                            <td><?php echo e(t($row['department_name'])); ?></td>
+                            <td><?php echo e(t($row['category_name'])); ?></td>
                             <td><?php echo e($row['wards'] ?: '-'); ?></td>
                             <td><?php echo e($row['officer_name']); ?></td>
                             <td><?php echo e($row['mobile_no'] ?: '-'); ?></td>
