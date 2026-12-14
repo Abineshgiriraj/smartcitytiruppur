@@ -13,6 +13,7 @@ $assignedToIntake = false;
 $old = $_POST;
 
 $registrationUser = current_user();
+$requiresComplaintOtp = sccomplaint_otp_required($registrationUser);
 
 $requiresComplaintCaptcha = !(
     $registrationUser !== null &&
@@ -243,7 +244,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     // 1. Personal validations
     if ($name === '') $errors[] = 'Name is required.';
     if (!preg_match('/^[6-9]\d{9}$/', $mobile)) $errors[] = 'Enter a valid 10-digit mobile number.';
-    if (!sccomplaint_otp_remaining(db(), $mobile)) $errors[] = 'Verify your mobile number with SMS OTP before submitting the complaint.';
+    if ($requiresComplaintOtp && !sccomplaint_otp_remaining(db(), $mobile)) $errors[] = 'Verify your mobile number with SMS OTP before submitting the complaint.';
     if ($email !== '' && !filter_var($email, FILTER_VALIDATE_EMAIL)) $errors[] = 'Enter a valid email address.';
 
     // 2. Location validations (Direct GPS / Locality)
@@ -385,7 +386,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         try {
             $pdo->beginTransaction();
-            sccomplaint_otp_consume($pdo, $mobile);
+            if ($requiresComplaintOtp) sccomplaint_otp_consume($pdo, $mobile);
 
             $categoryStmt = $pdo->prepare(
                 'SELECT cc.id, cc.department_id, cc.sla_days FROM complaint_categories cc
@@ -567,7 +568,7 @@ if (empty($_SESSION['complaint_captcha'])) {
 }
 
 $otpFormMobile = normalize_mobile((string)($old['mobile_no'] ?? ''));
-$otpFormRemaining = sccomplaint_otp_remaining(db(), $otpFormMobile);
+$otpFormRemaining = $requiresComplaintOtp ? sccomplaint_otp_remaining(db(), $otpFormMobile) : 0;
 include __DIR__ . '/includes/header.php';
 ?>
 
@@ -659,12 +660,17 @@ include __DIR__ . '/includes/header.php';
                             <span class="input-group-text bg-light"><i class="bi bi-phone"></i></span>
                             <input class="form-control" id="mobile_no" name="mobile_no" maxlength="10" inputmode="numeric"
                                    placeholder="10-digit mobile number" value="<?php echo e($old['mobile_no'] ?? ''); ?>" required>
+                            <?php if ($requiresComplaintOtp): ?>
                             <button class="btn btn-outline-primary" type="button" id="complaintSendOtp">
                                 <?= e(t('Send OTP')) ?>
                             </button>
+                            <?php endif; ?>
                         </div>
+                        <?php if ($requiresComplaintOtp): ?>
                         <div id="complaintOtpState" role="status" aria-live="polite" class="small mt-1 <?= $otpFormRemaining ? 'text-success' : 'text-muted' ?>"><?= e(t($otpFormRemaining ? 'Mobile number verified successfully.' : 'Mobile OTP verification is required before submission.')) ?></div>
+                        <?php endif; ?>
                     </div>
+                    <?php if ($requiresComplaintOtp): ?>
                     <div class="col-md-4">
                         <label class="form-label fw-semibold required"><?= e(t('Enter OTP')) ?></label>
                         <div class="input-group">
@@ -675,6 +681,7 @@ include __DIR__ . '/includes/header.php';
                         </div>
                         <input type="hidden" id="otp_verified" value="<?= $otpFormRemaining ? '1' : '0' ?>">
                     </div>
+                    <?php endif; ?>
                     <div class="col-md-6">
                         <label class="form-label fw-semibold"><?= e(t('Email Address')) ?> <span class="text-muted fw-normal"><?= e(t('(Optional)')) ?></span></label>
                         <div class="input-group">
@@ -1025,7 +1032,7 @@ include __DIR__ . '/includes/header.php';
 
         <!-- Submit Actions -->
         <div class="d-flex flex-wrap gap-3">
-            <button class="btn btn-primary btn-lg px-5 fw-bold shadow" type="submit" <?= $otpFormRemaining ? '' : 'disabled' ?>>
+            <button class="btn btn-primary btn-lg px-5 fw-bold shadow" type="submit" <?= (!$requiresComplaintOtp || $otpFormRemaining) ? '' : 'disabled' ?>>
                 <i class="bi bi-send-check-fill me-2"></i> <?= e(t('Submit Complaint')) ?>
             </button>
             <button class="btn btn-outline-secondary btn-lg px-4" type="reset">
@@ -1095,23 +1102,27 @@ include __DIR__ . '/includes/header.php';
     const $ = id => document.getElementById(id);
     const form = $('newComplaintForm'), location = $('location_name'), ward = $('ward_id'), zone = $('zone_id');
     const lat = $('latitude'), lon = $('longitude'), detect = $('use-complaint-location'), status = $('complaint-location-status');
+    const requiresComplaintOtp=<?= $requiresComplaintOtp ? 'true' : 'false' ?>;
     let attachmentBusy=false, otpBusy=false, otpEpoch=0, submitting=false;
     const phone=$('mobile_no'), otpInput=$('complaint_otp'), sendOtpBtn=$('complaintSendOtp'), verifyOtpBtn=$('complaintVerifyOtp'), otpState=$('complaintOtpState');
     const submitBtn=form.querySelector('button[type="submit"]');
     let verifiedMobile=<?= json_encode($otpFormRemaining ? $otpFormMobile : '', JSON_HEX_TAG) ?>;
     let verifiedUntil=Date.now()+<?= (int)$otpFormRemaining ?>*1000;
     let resendUntil=0;
-    function otpValid(){return verifiedMobile!==''&&phone.value.trim()===verifiedMobile&&Date.now()<verifiedUntil;}
+    function otpValid(){return !requiresComplaintOtp||(verifiedMobile!==''&&phone.value.trim()===verifiedMobile&&Date.now()<verifiedUntil);}
     function syncOtpSubmit(){
-        $('otp_verified').value=otpValid()?'1':'0';
         submitBtn.disabled=attachmentBusy||otpBusy||submitting||!otpValid();
+        if(!requiresComplaintOtp)return;
+        $('otp_verified').value=otpValid()?'1':'0';
         sendOtpBtn.disabled=otpBusy||submitting||Date.now()<resendUntil;
         verifyOtpBtn.disabled=otpBusy||submitting||otpValid();
     }
     function otpNotice(msg,ok){otpState.textContent=msg;otpState.className='small mt-1 '+(ok?'text-success fw-semibold':'text-danger');}
     function invalidateOtp(){otpEpoch++;verifiedMobile='';verifiedUntil=0;otpInput.value='';otpNotice('Verify your mobile number before submitting.',false);syncOtpSubmit();}
-    phone.addEventListener('input',invalidateOtp);
-    form.addEventListener('reset',()=>{invalidateOtp();setTimeout(syncOtpSubmit,0);});
+    if(requiresComplaintOtp){
+        phone.addEventListener('input',invalidateOtp);
+        form.addEventListener('reset',()=>{invalidateOtp();setTimeout(syncOtpSubmit,0);});
+    }
     async function complaintOtpRequest(verify){
         if(otpBusy||submitting||(!verify&&Date.now()<resendUntil))return;
         const mobile=phone.value.trim(), code=otpInput.value.trim(), epoch=otpEpoch;
@@ -1131,13 +1142,15 @@ include __DIR__ . '/includes/header.php';
         }catch(e){if(epoch===otpEpoch)otpNotice('OTP request failed. Please try again.',false);}
         finally{otpBusy=false;syncOtpSubmit();}
     }
-    sendOtpBtn.addEventListener('click',()=>complaintOtpRequest(false));
-    verifyOtpBtn.addEventListener('click',()=>complaintOtpRequest(true));
-    otpInput.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();complaintOtpRequest(true);}});
-    form.addEventListener('submit',e=>{
-        if(!otpValid()||otpBusy){e.preventDefault();otpNotice('Verify your mobile number before submitting.',false);phone.focus();}
-    },true);
-    setInterval(()=>{if(verifiedMobile&&Date.now()>=verifiedUntil)invalidateOtp();else syncOtpSubmit();},1000);
+    if(requiresComplaintOtp){
+        sendOtpBtn.addEventListener('click',()=>complaintOtpRequest(false));
+        verifyOtpBtn.addEventListener('click',()=>complaintOtpRequest(true));
+        otpInput.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();complaintOtpRequest(true);}});
+        form.addEventListener('submit',e=>{
+            if(!otpValid()||otpBusy){e.preventDefault();otpNotice('Verify your mobile number before submitting.',false);phone.focus();}
+        },true);
+        setInterval(()=>{if(verifiedMobile&&Date.now()>=verifiedUntil)invalidateOtp();else syncOtpSubmit();},1000);
+    }
     syncOtpSubmit();
     const localityRows = JSON.parse($('complaint-locality-data').textContent || '[]') || [];
     const localityMap = new Map();

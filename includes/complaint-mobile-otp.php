@@ -2,6 +2,11 @@
 declare(strict_types=1);
 require_once __DIR__.'/login-otp-sms.php';
 
+// Only pass the authenticated current_user() record, never submitted form values.
+function sccomplaint_otp_required(?array $user):bool {
+    return $user === null || (int)($user['id'] ?? 0) <= 0 || (int)($user['is_active'] ?? 0) !== 1
+        || !in_array($user['role'] ?? '', ['Super Admin', 'Admin', 'Call Centre'], true);
+}
 // Independent private opt-in; complaint notification test recipients are never used.
 function sccomplaint_otp_config(): array {
     $cfg = scsms_config();
