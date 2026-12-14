@@ -88,14 +88,10 @@ $pageUrl = static function (int $number) use ($paginationQuery): string {
     return url('employee/complaints.php') . '?' . http_build_query(array_merge($paginationQuery, ['page' => $number]));
 };
 $displaySql=complaint_display_status_sql(db());
-// Reporting mapping is never used to grant access or count officer workload.
-$mappingAvailable=(int)db()->query("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='complaint_closed_officer_mapping'")->fetchColumn()===1;
-$mappingSelect=$mappingAvailable?'mapped.officer_name AS calculated_officer_name':'NULL AS calculated_officer_name';
-$mappingJoin=$mappingAvailable?"LEFT JOIN complaint_closed_officer_mapping cm ON cm.complaint_id=c.id AND c.assigned_officer_id IS NULL AND c.status IN ('Closed','Resolved','Rejected') AND cm.reference_no=c.reference_no AND cm.category_id=c.category_id AND cm.department_id=c.department_id AND cm.ward_id=c.ward_id AND cm.zone_id=c.zone_id LEFT JOIN officers mapped ON mapped.id=cm.officer_id":'';
 $sql = "SELECT c.id,c.reference_no,c.citizen_name,c.mobile_no,c.status,$displaySql AS display_status,c.created_at,c.due_at,
                COALESCE(d.department_name,'Unmapped') AS department_name,
                COALESCE(cc.category_name,'Unmapped') AS category_name,
-               z.zone_no,w.ward_no,o.officer_name,$mappingSelect,
+               z.zone_no,w.ward_no,o.officer_name,
                (SELECT previous.officer_name FROM complaint_assignments former
                 JOIN officers previous ON previous.id=former.officer_id
                 WHERE former.complaint_id=c.id AND former.is_current=0
@@ -116,13 +112,57 @@ $sql = "SELECT c.id,c.reference_no,c.citizen_name,c.mobile_no,c.status,$displayS
         LEFT JOIN zones z ON z.id=c.zone_id
         LEFT JOIN wards w ON w.id=c.ward_id
         LEFT JOIN officers o ON o.id=c.assigned_officer_id
-        $mappingJoin
         WHERE $condition
         ORDER BY c.created_at DESC,c.id DESC
         LIMIT $pageSize OFFSET $offset";
 $stmt = db()->prepare($sql);
 $stmt->execute($params);
-$rows = $stmt->fetchAll();
+$rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+
+// Calculated mapping is optional reporting metadata. Never change the main
+// complaint query, its access scope, or its pagination if this lookup fails.
+foreach ($rows as &$row) {
+    $row['calculated_officer_name'] = null;
+}
+unset($row);
+$closedIds = [];
+foreach ($rows as $row) {
+    if (empty($row['officer_name']) && in_array($row['status'], ['Closed','Resolved','Rejected'], true)) {
+        $closedIds[] = (int)$row['id'];
+    }
+}
+if ($closedIds) {
+    try {
+        $pdo = db();
+        $available = $pdo->query("SELECT COUNT(*) FROM information_schema.TABLES
+            WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='complaint_closed_officer_mapping'");
+        if ((int)$available->fetchColumn() === 1) {
+            $placeholders = implode(',', array_fill(0, count($closedIds), '?'));
+            // Compare reference bytes explicitly: existing databases may use
+            // different collations for the original and additive tables.
+            $mappingStmt = $pdo->prepare("SELECT c.id, mapped.officer_name
+                FROM complaints c
+                JOIN complaint_closed_officer_mapping cm ON cm.complaint_id=c.id
+                  AND BINARY cm.reference_no = BINARY c.reference_no
+                  AND cm.category_id=c.category_id AND cm.department_id=c.department_id
+                  AND cm.ward_id=c.ward_id AND cm.zone_id=c.zone_id
+                JOIN officers mapped ON mapped.id=cm.officer_id
+                WHERE c.id IN ($placeholders) AND c.is_deleted=0
+                  AND c.assigned_officer_id IS NULL
+                  AND c.status IN ('Closed','Resolved','Rejected')
+                  AND TRIM(COALESCE(mapped.officer_name,''))<>''");
+            $mappingStmt->execute($closedIds);
+            $names = $mappingStmt->fetchAll(PDO::FETCH_KEY_PAIR);
+            foreach ($rows as &$row) {
+                $row['calculated_officer_name'] = $names[$row['id']] ?? null;
+            }
+            unset($row);
+        }
+    } catch (Throwable $e) {
+        // Do not expose SQL details, credentials, or citizen records in the UI.
+        error_log('Optional closed officer mapping lookup failed: '.get_class($e).' code '.(string)$e->getCode());
+    }
+}
 
 $departments = db()->query('SELECT id, department_name FROM departments WHERE is_active = 1 ORDER BY department_name')->fetchAll();
 $zones = db()->query('SELECT id, zone_no FROM zones WHERE is_active = 1 ORDER BY zone_no')->fetchAll();
