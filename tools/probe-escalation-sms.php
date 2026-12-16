@@ -17,8 +17,8 @@ try {
         throw new RuntimeException('Existing allocation template configuration does not match.');
     // Fixed temporary officer recipient; never use a citizen or actual assigned officer.
     $mobile='9003617625';
-    $category='Garbage - This complaint has been escalated to you';
-    $msg=vsprintf(str_replace('{#var#}','%s',$approved),['TEST-ESC-002',$category,'9123567846']);
+    $category='Garbage - Escalated to you';
+    $msg=vsprintf(str_replace('{#var#}','%s',$approved),['TEST-ESC-003',$category,'9123567846']);
     echo "Category variable length: ".strlen($category)." characters\n";
     echo "Destination: {$mobile}\nMessage: {$msg}\nTemplate: {$id} (existing approved allocation template)\n";
     if($mode==='--preview'){echo "READ ONLY. No SMS sent.\n";exit(0);}
@@ -31,6 +31,21 @@ try {
     $res=is_string($raw)?json_decode($raw,true):null;
     $code=is_array($res)?(string)($res['ErrorCode']??''):'';
     echo "HTTP: {$http}\nErrorCode: ".(preg_match('/^[0-9]{1,8}$/D',$code)?$code:'UNKNOWN')."\n";
+    // Print only safe delivery correlation identifiers, never the API key, URL or raw response.
+    if(is_array($res)){
+        $printId=static function(string $label,$value):void{
+            if(is_scalar($value)&&preg_match('/^[A-Za-z0-9_-]{1,150}$/D',(string)$value))echo $label.': '.$value.PHP_EOL;
+        };
+        $printId('JobId',$res['JobId']??null);
+        $printId('MessageId',$res['MessageId']??$res['MessageID']??null);
+        foreach(($res['MessageData']??[]) as $data){
+            if(!is_array($data))continue;
+            $printId('MessageId',$data['MessageId']??null);
+            foreach(($data['MessageParts']??[]) as $part){
+                if(is_array($part))$printId('MessageId',$part['MessageId']??null);
+            }
+        }
+    }
     if($http>=200&&$http<300&&$code==='000'){echo "Accepted. Confirm handset delivery. No queue or configuration changed.\n";exit(0);}
     if($code==='006'&&stripos((string)($res['ErrorMessage']??''),'Invalid template text')!==false)echo "Provider rejected the template text.\n";
     echo "Not confirmed accepted. Do not retry automatically. No queue or configuration changed.\n";exit(1);
