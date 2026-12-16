@@ -66,12 +66,12 @@ function scsms_english_category(string $category):?string{
  $category=trim($category);
  return preg_match('~^[A-Za-z0-9][A-Za-z0-9 ,().&/\-]{0,79}$~D',$category)?$category:null;
 }
-function scsms_message(string $kind,string $ref,?string $category):?string{
+function scsms_message(string $kind,string $ref,?string $category,?array $cfg=null):?string{
  if(!preg_match('/^[A-Za-z0-9-]{1,40}$/D',$ref))return null;
  $phone=scsms_test_number();
  if($kind==='public')return "Your Complaint refno {$ref} has been forwarded to {$phone}. If not resolved please contact. Tiruppur City Municipal Corporation TCMC";
  if(!in_array($kind,['allocation','escalation'],true)||$category===null||scsms_english_category($category)!==$category)return null;
- return "A new complaint with refno {$ref} has been assigned to you regarding {$category}. Contact number {$phone} - Tiruppur City Municipal Corporation TCMC";
+ return vsprintf(str_replace('{#var#}', '%s', scsms_template($kind,$cfg)),[$ref,$category,$phone]);
 }
 function scsms_capture(PDO $pdo,int $id,string $event,int $stage,int $officer):void{
  $cfg=scsms_config();if($cfg['mode']==='off')return;
@@ -92,7 +92,7 @@ function scsms_capture(PDO $pdo,int $id,string $event,int $stage,int $officer):v
   $category=scsms_english_category((string)$c['category_name']);
   $ins=$pdo->prepare('INSERT INTO complaint_sms_test_queue(complaint_id,officer_id,recipient_type,event_type,stage_no,destination,message,status,result_code) VALUES(?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE id=id');
   foreach($kinds as $kind){
-   $msg=scsms_message($kind,(string)$c['reference_no'],$category);
+   $msg=scsms_message($kind,(string)$c['reference_no'],$category,$cfg);
    $ins->execute([$id,$officer,$kind==='public'?'Public':'Officer',$kind,$stage,scsms_test_number(),$msg??'', $msg===null?'Blocked':'Queued',$msg===null?'INVALID_ENGLISH_CATEGORY_OR_REFERENCE':null]);
   }
  }catch(Throwable $ex){
@@ -119,8 +119,11 @@ function scsms_configuration_issues(array $cfg,string $kind):array{
  if(($cfg['sender_id']??'')!=='PGTSCL')$issues[]='SENDER_ID_MISMATCH';
  if(($cfg['entity_id']??'')!==scsms_known_entity_id())$issues[]='ENTITY_ID_MISMATCH';
  if(!in_array($kind,['public','allocation','escalation'],true))return ['UNKNOWN_EVENT'];
- if(($cfg['template_ids'][$kind]??'')!==scsms_known_english_templates()[$kind==='public'?0:1])$issues[]='ENGLISH_TEMPLATE_ID_MISMATCH';
- if(($cfg['approved_texts'][$kind]??null)!==scsms_template($kind))$issues[]='ENGLISH_TEMPLATE_TEXT_MISMATCH';
+ if($kind==='escalation'&&scsms_distinct_escalation_enabled($cfg)){
+  $id=$cfg['template_ids']['escalation']??null;
+  if(!is_string($id)||!preg_match('/^[0-9]{10,25}$/D',$id)||in_array($id,scsms_known_english_templates(),true))$issues[]='ESCALATION_TEMPLATE_ID_REQUIRED';
+ }elseif(($cfg['template_ids'][$kind]??'')!==scsms_known_english_templates()[$kind==='public'?0:1])$issues[]='ENGLISH_TEMPLATE_ID_MISMATCH';
+ if(($cfg['approved_texts'][$kind]??null)!==scsms_template($kind,$cfg))$issues[]='ENGLISH_TEMPLATE_TEXT_MISMATCH';
  if(($cfg['language']??'')!=='en')$issues[]='ENGLISH_CONFIG_REQUIRED';
  return $issues;
 }
@@ -131,11 +134,25 @@ function scsms_api_parameters(array $cfg,array $row):array{
  if($issues)throw new RuntimeException(implode(', ',$issues));
  $msg=$row['message']??null;
  if(!is_string($msg)||!preg_match('/^[\x20-\x7E]+$/D',$msg))throw new RuntimeException('English message required; prepare existing Tamil queue first.');
- $pattern=str_replace(preg_quote('{#var#}','~'),'(.+?)',preg_quote(scsms_template($kind),'~'));
- if(!preg_match('~^'.$pattern.'$~D',$msg,$vars)||scsms_message($kind,$vars[1],$kind==='public'?null:$vars[2])!==$msg)throw new RuntimeException('Queued message does not match expected English template or test contact.');
- return ['APIKey'=>trim($cfg['api_key']),'senderid'=>$cfg['sender_id'],'channel'=>'Trans','DCS'=>0,'flashsms'=>0,'number'=>'91'.scsms_test_number(),'text'=>$msg,'DLTTemplateId'=>$cfg['template_ids'][$kind],'PEId'=>$cfg['entity_id']];
+ $messageCfg=$cfg;
+ // Already queued legacy escalation messages keep their original wording and ID.
+ if($kind==='escalation'&&scsms_distinct_escalation_enabled($cfg)&&str_starts_with($msg,'A new complaint with refno ')){
+  $messageCfg['escalation_distinct_enabled']=false;
+  $messageCfg['template_ids']['escalation']=scsms_known_english_templates()[1];
+  $messageCfg['approved_texts']['escalation']=scsms_template('allocation',$cfg);
+ }
+ $pattern=str_replace(preg_quote('{#var#}','~'),'(.+?)',preg_quote(scsms_template($kind,$messageCfg),'~'));
+ if(!preg_match('~^'.$pattern.'$~D',$msg,$vars)||scsms_message($kind,$vars[1],$kind==='public'?null:$vars[2],$messageCfg)!==$msg)throw new RuntimeException('Queued message does not match expected English template or test contact.');
+ return ['APIKey'=>trim($cfg['api_key']),'senderid'=>$cfg['sender_id'],'channel'=>'Trans','DCS'=>0,'flashsms'=>0,'number'=>'91'.scsms_test_number(),'text'=>$msg,'DLTTemplateId'=>$messageCfg['template_ids'][$kind],'PEId'=>$cfg['entity_id']];
 }
-function scsms_template(string $kind):string{
+function scsms_distinct_escalation_enabled(array $cfg):bool{
+ return ($cfg['escalation_distinct_enabled']??false)===true;
+}
+function scsms_escalation_template():string{
+ return 'Complaint with refno {#var#} has been escalated to you regarding {#var#}. Contact number {#var#} - Tiruppur City Municipal Corporation TCMC';
+}
+function scsms_template(string $kind,?array $cfg=null):string{
+ if($kind==='escalation'&&scsms_distinct_escalation_enabled($cfg??scsms_config()))return scsms_escalation_template();
  return match($kind){
  'public'=>'Your Complaint refno {#var#} has been forwarded to {#var#}. If not resolved please contact. Tiruppur City Municipal Corporation TCMC',
  'allocation','escalation'=>'A new complaint with refno {#var#} has been assigned to you regarding {#var#}. Contact number {#var#} - Tiruppur City Municipal Corporation TCMC',

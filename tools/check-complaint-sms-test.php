@@ -20,7 +20,7 @@ try{
     $ready=true;
     echo "Provider endpoint: ".scsms_api_endpoint()."\n";
     foreach(['public','allocation','escalation'] as $kind){
-        $message=scsms_message($kind,'41743',$category);
+        $message=scsms_message($kind,'41743',$category,$cfg);
         if($message===null)throw new RuntimeException('Message generation failed.');
         $issues=scsms_configuration_issues($cfg,$kind);
         echo $kind." configuration: ".($issues?implode(', ',$issues):'LOCALLY COMPLETE (provider approval unverified)')."\n";

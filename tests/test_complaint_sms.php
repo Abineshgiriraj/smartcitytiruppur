@@ -17,4 +17,16 @@ foreach(['public','allocation','escalation'] as $kind){
   $blocked=false;try{scsms_api_parameters($cfg,$bad);}catch(RuntimeException $e){$blocked=true;}sms_check($blocked);
  }
 }
-echo "PASS: English templates, category, REST parameters and test destination guard.\n";
+$new=$cfg;
+$new['escalation_distinct_enabled']=true;
+$new['template_ids']['escalation']='1234567890123456789'; // Offline fixture only.
+$new['approved_texts']['escalation']=scsms_escalation_template();
+$newMsg=scsms_message('escalation','46711','New Road',$new);
+sms_check($newMsg==='Complaint with refno 46711 has been escalated to you regarding New Road. Contact number 9952555316 - Tiruppur City Municipal Corporation TCMC');
+$row=['destination'=>scsms_test_number(),'event_type'=>'escalation','message'=>$newMsg];
+sms_check(scsms_api_parameters($new,$row)['DLTTemplateId']===$new['template_ids']['escalation']);
+$row['message']=scsms_message('escalation','46711','New Road',$cfg);
+sms_check(scsms_api_parameters($new,$row)['DLTTemplateId']===$cfg['template_ids']['escalation']);
+$bad=$new;$bad['template_ids']['escalation']=$cfg['template_ids']['allocation'];
+sms_check(in_array('ESCALATION_TEMPLATE_ID_REQUIRED',scsms_configuration_issues($bad,'escalation'),true));
+echo "PASS: English templates, distinct escalation opt-in, legacy queued escalation and test destination guard. No SMS sent.\n";
