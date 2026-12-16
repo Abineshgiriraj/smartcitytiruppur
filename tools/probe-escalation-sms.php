@@ -10,21 +10,21 @@ try {
         ($cfg['entity_id']??'')!==scsms_known_entity_id()||!is_string($cfg['api_key']??null)||trim($cfg['api_key'])==='')
         throw new RuntimeException('Invalid LIVE test configuration.');
     $mode=$argv[1]??'--preview';
-    if(!in_array($mode,['--preview','--send-once'],true)||count($argv)>3)throw new RuntimeException('Invalid arguments.');
-    $id=null;
-    if(isset($argv[2])){
-        if(!preg_match('/^--template-id=([0-9]{10,25})$/D',$argv[2],$m)||in_array($m[1],scsms_known_english_templates(),true))
-            throw new RuntimeException('Use the new approved escalation template ID only.');
-        $id=$m[1];
-    }
+    if(!in_array($mode,['--preview','--send-once'],true)||count($argv)>2)throw new RuntimeException('Invalid arguments.');
+    $id='1007318363221524065';
+    $approved='A new complaint with refno {#var#} has been assigned to you regarding {#var#}. Contact number {#var#} - Tiruppur City Municipal Corporation TCMC';
+    if(($cfg['template_ids']['allocation']??null)!==$id||($cfg['approved_texts']['allocation']??null)!==$approved)
+        throw new RuntimeException('Existing allocation template configuration does not match.');
     // Fixed temporary officer recipient; never use a citizen or actual assigned officer.
     $mobile='9003617625';
-    $msg='Complaint with refno TEST-ESC-001 has been escalated to you regarding Garbage. Contact number 9123567846 - Tiruppur City Municipal Corporation TCMC';
-    echo "Destination: {$mobile}\nMessage: {$msg}\nTemplate: ".($id===null?'provider matching (no explicit ID)':$id)."\n";
+    $category='Garbage - This complaint has been escalated to you';
+    $msg=vsprintf(str_replace('{#var#}','%s',$approved),['TEST-ESC-002',$category,'9123567846']);
+    echo "Category variable length: ".strlen($category)." characters\n";
+    echo "Destination: {$mobile}\nMessage: {$msg}\nTemplate: {$id} (existing approved allocation template)\n";
     if($mode==='--preview'){echo "READ ONLY. No SMS sent.\n";exit(0);}
     if(!function_exists('curl_init'))throw new RuntimeException('PHP cURL missing.');
     $params=['APIKey'=>trim($cfg['api_key']),'senderid'=>$cfg['sender_id'],'channel'=>'Trans','DCS'=>0,'flashsms'=>0,'number'=>'91'.$mobile,'text'=>$msg,'PEId'=>$cfg['entity_id']];
-    if($id!==null)$params['DLTTemplateId']=$id;
+    $params['DLTTemplateId']=$id;
     $ch=curl_init(scsms_api_endpoint().'?'.http_build_query($params,'','&',PHP_QUERY_RFC3986));
     curl_setopt_array($ch,[CURLOPT_RETURNTRANSFER=>true,CURLOPT_CONNECTTIMEOUT=>5,CURLOPT_TIMEOUT=>15,CURLOPT_FOLLOWLOCATION=>false,CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2]);
     $raw=curl_exec($ch);$http=curl_getinfo($ch,CURLINFO_HTTP_CODE);curl_close($ch);

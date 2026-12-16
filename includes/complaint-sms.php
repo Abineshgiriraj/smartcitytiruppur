@@ -71,6 +71,8 @@ function scsms_message(string $kind,string $ref,?string $category,?array $cfg=nu
  $phone=scsms_test_number();
  if($kind==='public')return "Your Complaint refno {$ref} has been forwarded to {$phone}. If not resolved please contact. Tiruppur City Municipal Corporation TCMC";
  if(!in_array($kind,['allocation','escalation'],true)||$category===null||scsms_english_category($category)!==$category)return null;
+ $cfg=$cfg??scsms_config();
+ if($kind==='escalation'&&scsms_escalation_category_enabled($cfg))$category.=scsms_escalation_category_suffix();
  return vsprintf(str_replace('{#var#}', '%s', scsms_template($kind,$cfg)),[$ref,$category,$phone]);
 }
 function scsms_capture(PDO $pdo,int $id,string $event,int $stage,int $officer):void{
@@ -119,6 +121,7 @@ function scsms_configuration_issues(array $cfg,string $kind):array{
  if(($cfg['sender_id']??'')!=='PGTSCL')$issues[]='SENDER_ID_MISMATCH';
  if(($cfg['entity_id']??'')!==scsms_known_entity_id())$issues[]='ENTITY_ID_MISMATCH';
  if(!in_array($kind,['public','allocation','escalation'],true))return ['UNKNOWN_EVENT'];
+ if($kind==='escalation'&&scsms_distinct_escalation_enabled($cfg)&&($cfg['escalation_category_suffix_enabled']??false)===true)$issues[]='CONFLICTING_ESCALATION_MODES';
  if($kind==='escalation'&&scsms_distinct_escalation_enabled($cfg)){
   $id=$cfg['template_ids']['escalation']??null;
   if(!is_string($id)||!preg_match('/^[0-9]{10,25}$/D',$id)||in_array($id,scsms_known_english_templates(),true))$issues[]='ESCALATION_TEMPLATE_ID_REQUIRED';
@@ -142,8 +145,25 @@ function scsms_api_parameters(array $cfg,array $row):array{
   $messageCfg['approved_texts']['escalation']=scsms_template('allocation',$cfg);
  }
  $pattern=str_replace(preg_quote('{#var#}','~'),'(.+?)',preg_quote(scsms_template($kind,$messageCfg),'~'));
- if(!preg_match('~^'.$pattern.'$~D',$msg,$vars)||scsms_message($kind,$vars[1],$kind==='public'?null:$vars[2],$messageCfg)!==$msg)throw new RuntimeException('Queued message does not match expected English template or test contact.');
+ if(!preg_match('~^'.$pattern.'$~D',$msg,$vars))throw new RuntimeException('Queued message does not match expected English template.');
+ $category=$kind==='public'?null:$vars[2];
+ if($kind==='escalation'&&scsms_escalation_category_enabled($messageCfg)){
+  $suffix=scsms_escalation_category_suffix();
+  if(str_ends_with($category,$suffix)){
+   $category=substr($category,0,-strlen($suffix));
+  }else{
+   // Already queued messages without the suffix keep the original approved text.
+   $messageCfg['escalation_category_suffix_enabled']=false;
+  }
+ }
+ if(scsms_message($kind,$vars[1],$category,$messageCfg)!==$msg)throw new RuntimeException('Queued message does not match expected English template or test contact.');
  return ['APIKey'=>trim($cfg['api_key']),'senderid'=>$cfg['sender_id'],'channel'=>'Trans','DCS'=>0,'flashsms'=>0,'number'=>'91'.scsms_test_number(),'text'=>$msg,'DLTTemplateId'=>$messageCfg['template_ids'][$kind],'PEId'=>$cfg['entity_id']];
+}
+function scsms_escalation_category_suffix():string{
+ return ' - This complaint has been escalated to you';
+}
+function scsms_escalation_category_enabled(array $cfg):bool{
+ return ($cfg['escalation_category_suffix_enabled']??false)===true&&!scsms_distinct_escalation_enabled($cfg);
 }
 function scsms_distinct_escalation_enabled(array $cfg):bool{
  return ($cfg['escalation_distinct_enabled']??false)===true;
