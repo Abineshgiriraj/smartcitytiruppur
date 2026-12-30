@@ -107,6 +107,8 @@ function valid_date(string $date): bool
     return $object && $object->format('Y-m-d') === $date;
 }
 
+require_once __DIR__ . '/complaint-reference.php';
+
 /**
  * Determine the floor for the five-digit complaint reference counter.
  * It is the higher of the largest existing numeric reference in the database

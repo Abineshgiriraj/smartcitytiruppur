@@ -10,7 +10,7 @@ $pageTitle = 'Complaint Status';
 $activePage = 'complaints';
 $errors=[];$complaints=[];
 $pdo=db();
-$referenceNo=trim((string)($_GET['reference_no']??''));
+$referenceNo=normalize_complaint_reference_input((string)($_GET['reference_no']??''));
 $mobileNo='';
 if ($_SERVER['REQUEST_METHOD']==='POST') {
     verify_csrf();
@@ -19,7 +19,7 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
         if($action==='end'){sctrack_clear();redirect('complaint-status.php');}
         if($action==='send_reference'||$action==='send_mobile'){
             $mode=$action==='send_reference'?'reference':'mobile';
-            $referenceNo=trim((string)($_POST['reference_no']??''));
+            $referenceNo=normalize_complaint_reference_input((string)($_POST['reference_no']??''));
             $mobileNo=trim((string)($_POST['mobile_no']??''));
             $result=sctrack_send($pdo,$mode,$mode==='reference'?$referenceNo:$mobileNo);
         }elseif($action==='resend'){

@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/complaint-reference.php';
+
 /** Consent applies only to the exact contact values that were authorized. */
 function citizen_contact_fingerprint(array $complaint): string
 {
@@ -37,6 +39,7 @@ function citizen_contact_can_manage(PDO $pdo,array $complaint): bool
 
 function citizen_contact_save(PDO $pdo,string $reference,bool $publish): bool
 {
+    $reference = normalize_complaint_reference_input($reference);
     $pdo->beginTransaction();
     try {
         $stmt=$pdo->prepare("SELECT id,reference_no,mobile_no,email FROM complaints WHERE reference_no=? AND is_deleted=0 LIMIT 1 FOR UPDATE");

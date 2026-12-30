@@ -8,7 +8,7 @@ require_once __DIR__ . '/includes/citizen-remarks.php';
 require_once __DIR__ . '/includes/feedback-validation.php';
 
 $pageTitle = 'Complaint Details';
-$referenceNo = trim($_GET['reference_no'] ?? $_POST['reference_no'] ?? '');
+$referenceNo = normalize_complaint_reference_input((string)($_GET['reference_no'] ?? $_POST['reference_no'] ?? ''));
 
 if (!$referenceNo) {
     redirect('complaint-status.php');
