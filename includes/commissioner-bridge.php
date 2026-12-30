@@ -251,6 +251,47 @@ function scbridge_validate_photo(?array $file): array
 }
 
 /**
+ * Normalize an inspector name for case-insensitive, whitespace-insensitive matching.
+ */
+function scbridge_normalize_inspector_key(string $name): string
+{
+    $collapsed = preg_replace('/\s+/u', ' ', trim($name));
+    return mb_strtolower((string) ($collapsed ?? ''), 'UTF-8');
+}
+
+/**
+ * Resolve the submitting inspector's mobile number from bridge config,
+ * falling back to default_mobile if no inspector_mobiles entry matches.
+ */
+function scbridge_resolve_inspector_mobile(array $cfg, string $inspectorName): string
+{
+    $targetKey = scbridge_normalize_inspector_key($inspectorName);
+    $map = $cfg['inspector_mobiles'] ?? null;
+
+    if ($targetKey !== '' && is_array($map)) {
+        foreach ($map as $rawKey => $rawMobile) {
+            if (!is_string($rawKey) || (!is_string($rawMobile) && !is_int($rawMobile))) {
+                continue;
+            }
+            if (scbridge_normalize_inspector_key($rawKey) === $targetKey) {
+                $candidate = normalize_mobile((string) $rawMobile);
+                if (!preg_match('/^[6-9][0-9]{9}$/D', $candidate)) {
+                    throw new RuntimeException('Bridge inspector_mobiles configuration for "' . $rawKey . '" is invalid.');
+                }
+                return $candidate;
+            }
+        }
+    }
+
+    $fallback = normalize_mobile((string) ($cfg['default_mobile'] ?? ''));
+    if (!preg_match('/^[6-9][0-9]{9}$/D', $fallback)) {
+        throw new RuntimeException('Bridge default_mobile configuration is invalid.');
+    }
+
+    return $fallback;
+}
+
+/**
  * Book a new SmartCity complaint for a Commissioner inspection idempotently.
  */
 function scbridge_book_inspection(PDO $pdo, array $cfg, array $input, ?array $photoFile = null): array
@@ -299,10 +340,7 @@ function scbridge_book_inspection(PDO $pdo, array $cfg, array $input, ?array $ph
         throw new InvalidArgumentException('Provided department_id does not match the selected category.');
     }
 
-    $mobile = normalize_mobile((string) ($cfg['default_mobile'] ?? ''));
-    if (!preg_match('/^[6-9][0-9]{9}$/D', $mobile)) {
-        throw new RuntimeException('Bridge default_mobile configuration is invalid.');
-    }
+    $mobile = scbridge_resolve_inspector_mobile($cfg, $inspectorName);
 
     $wardStmt = $pdo->prepare(
         'SELECT w.id, w.zone_id, w.ward_no, z.zone_no
