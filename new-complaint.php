@@ -3,6 +3,8 @@ declare(strict_types=1);
 require_once __DIR__ . '/includes/bootstrap.php';
 require_once __DIR__ . '/includes/complaint-submission-source.php';
 require_once __DIR__ . '/includes/complaint-mobile-otp.php';
+require_once __DIR__ . '/includes/complaint-creation.php';
+require_once __DIR__ . '/includes/complaint-categories.php';
 
 $pageTitle = 'New Complaint';
 $activePage = 'complaints';
@@ -57,56 +59,18 @@ try {
 }
 
 // Fixed citizen-facing order, verified against the 01 Dec 2026 complaint report.
-// Require both the original ID and name; if IDs differ on another deployment,
-// use an unambiguous name match. Never silently select an unrelated category.
-$preferredCategories = [
-    [215, 'Garbage'],
-    [236, 'Request for Cleaning of Drainage'],
-    [11, 'UGD - Cleaning of Drainage'],
-    [204, 'Dog - Catching'],
-    [21, 'Non illumination of Street Light'],
-    [56, 'Water Supply Wastage due to Broken/Damaged Pipeline'],
-    [90, 'Removal of Temporary Encroachment'],
-    [205, 'Door to Door collection'],
-    [115, 'Maintenance/Repairs Of Roads'],
-];
-$normalizeCategory = static function ($name): string {
-    return strtolower(preg_replace('/[^a-z0-9]+/i', '', (string)$name));
-};
-$mainCategories = [];
-$mainCategoryIds = [];
-foreach ($preferredCategories as [$expectedId, $expectedName]) {
-    $matches = array_values(array_filter($categoryOptions, static function ($item) use ($normalizeCategory, $expectedName) {
-        return $normalizeCategory($item['category_name']) === $normalizeCategory($expectedName);
-    }));
-    $selected = null;
-    foreach ($matches as $item) {
-        if ((int)$item['id'] === $expectedId) { $selected = $item; break; }
+$normalizeCategory = static fn($name): string => complaint_category_normalize((string)$name);
+$splitCategories = complaint_category_split(
+    $categoryOptions,
+    static function (string $msg): void {
+        log_message($msg);
     }
-    if ($selected === null && count($matches) === 1) $selected = $matches[0];
-    if ($selected !== null) {
-        $mainCategories[] = $selected;
-        $mainCategoryIds[(int)$selected['id']] = true;
-    } else {
-        log_message('Preferred complaint category missing or ambiguous: ' . $expectedName);
-    }
-}
-$remainingCategories = array_values(array_filter($categoryOptions, static function ($item) use ($mainCategoryIds) {
-    // Hide empty and dash-only placeholder labels from the public dropdown.
-    // Keep legitimate names containing hyphens, and leave database records intact.
-    $name = (string)$item['category_name'];
-    return !isset($mainCategoryIds[(int)$item['id']])
-        && preg_match('/[^\s\p{Z}\p{Pd}\x{2212}]/u', $name) === 1;
-}));
-usort($remainingCategories, static function ($a, $b) {
-    return strcasecmp($a['category_name'], $b['category_name']) ?: ((int)$a['id'] <=> (int)$b['id']);
-});
-$categoryNameCounts = [];
-foreach ($categoryOptions as $item) {
-    $key = $normalizeCategory($item['category_name']);
-    $categoryNameCounts[$key] = ($categoryNameCounts[$key] ?? 0) + 1;
-}
-$remainingCategoryIds = array_fill_keys(array_map(static fn($item) => (int)$item['id'], $remainingCategories), true);
+);
+$mainCategories = $splitCategories['common'];
+$mainCategoryIds = $splitCategories['main_ids'];
+$remainingCategories = $splitCategories['other'];
+$categoryNameCounts = $splitCategories['name_counts'];
+$remainingCategoryIds = $splitCategories['other_ids'];
 
 // Preload all active 60 wards with zone mapping
 $wardsList = [];
@@ -383,163 +347,44 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
     if (!$errors) {
         $pdo = db();
+        $writtenFiles = [];
 
         try {
             $pdo->beginTransaction();
             if ($requiresComplaintOtp) sccomplaint_otp_consume($pdo, $mobile);
 
-            $categoryStmt = $pdo->prepare(
-                'SELECT cc.id, cc.department_id, cc.sla_days FROM complaint_categories cc
-                 JOIN departments d ON d.id = cc.department_id AND d.is_active = 1
-                 WHERE cc.id = ? AND cc.is_active = 1 LIMIT 1'
-            );
-            $categoryStmt->execute([$categoryId]);
-            $category = $categoryStmt->fetch();
-
-            if (!$category) {
-                throw new RuntimeException('The selected complaint category is invalid.');
-            }
-
-            $departmentId = (int)$category['department_id'];
-            $dueDate = date('Y-m-d H:i:s', strtotime('+' . (int)$category['sla_days'] . ' days'));
             $derivedLocationAddress = trim(($doorNo !== '' ? $doorNo . ', ' : '') . $locationName);
-
-            // Check if description has Tamil script
-            $hasTamil = (bool)preg_match('/[\x{0B80}-\x{0BFF}]/u', $description);
-            $descEnglish = $description;
-            $descTamil = $hasTamil ? $description : null;
-
-            $insert = $pdo->prepare(
-                'INSERT INTO complaints
-                 (reference_no, citizen_name, mobile_no, email, communication_address, street_id, ward_id, zone_id,
-                  door_no, location_address, landmark, latitude, longitude, assessment_no, department_id, category_id, description_tamil,
-                  description_english, status, source, due_at, created_at, updated_at)
-                 VALUES (NULL, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())'
-            );
-            $insert->execute([
-                $name,
-                $mobile,
-                $email !== '' ? $email : null,
-                $derivedLocationAddress,
-                $wardId,
-                $zoneId,
-                $doorNo,
-                $derivedLocationAddress,
-                $locationName,
-                $latitude !== '' ? $latitude : null,
-                $longitude !== '' ? $longitude : null,
-                $assessmentNo !== '' ? $assessmentNo : null,
-                $departmentId,
-                $categoryId,
-                $descTamil,
-                $descEnglish,
-                'Registered',
-                $submissionSource,
-                $dueDate,
-            ]);
-
-            $complaintId = (int)$pdo->lastInsertId();
-            // Keep public and detail-free registrations backward-compatible while
-            // requiring the additive migration for any supplied staff metadata.
-            if ($submissionSourceDetail !== null) {
-                if (!complaint_submission_detail_column_ready($pdo)) {
-                    throw new RuntimeException('Submission source detail storage is not installed. Apply the submission source migration before saving this detail.');
-                }
-                $pdo->prepare('UPDATE complaints SET submission_source_detail=? WHERE id=?')
-                    ->execute([$submissionSourceDetail,$complaintId]);
-            }
-
-            // Detect legacy BEFORE INSERT triggers
-            $insertCheck = $pdo->prepare(
-                'SELECT assigned_officer_id, status FROM complaints WHERE id = ? LIMIT 1'
-            );
-            $insertCheck->execute([$complaintId]);
-            $insertedState = $insertCheck->fetch(PDO::FETCH_ASSOC);
-            if (!$insertedState || $insertedState['assigned_officer_id'] !== null
-                || $insertedState['status'] !== 'Registered') {
-                throw new RuntimeException(
-                    'Unsafe database-side auto-assignment detected. Ask an administrator to review the complaint insertion trigger.'
-                );
-            }
-
-            $reference = allocate_tcgrp_reference($pdo, $zoneId, $wardId);
-
-            $pdo->prepare('UPDATE complaints SET reference_no = ? WHERE id = ?')
-                ->execute([$reference, $complaintId]);
-
-            $pdo->prepare(
-                'INSERT INTO complaint_status_history
-                 (complaint_id, old_status, new_status, remarks, changed_by)
-                 VALUES (?, NULL, ?, ?, NULL)'
-            )->execute([$complaintId, 'Registered', 'Complaint registered through the public website.']);
-
-            // Save attachments
-            $uploadDirectory = __DIR__ . '/storage/uploads/complaints/' . $complaintId . '/';
-            if ($validFiles && !is_dir($uploadDirectory) && !mkdir($uploadDirectory, 0755, true)) {
-                throw new RuntimeException('Unable to create the attachment directory.');
-            }
-
-            foreach ($validFiles as $file) {
-                $storedName = bin2hex(random_bytes(16)) . '.' . $file['extension'];
-                $target = $uploadDirectory . $storedName;
-
-                $moved = (!empty($file['compressed']) || (PHP_SAPI === 'cli' && file_exists($file['tmp_name'])))
-                    ? copy($file['tmp_name'], $target)
-                    : move_uploaded_file($file['tmp_name'], $target);
-
-                if (!$moved) {
-                    throw new RuntimeException('Unable to store an attachment.');
-                }
-
-                $relativePath = 'storage/uploads/complaints/' . $complaintId . '/' . $storedName;
-                $pdo->prepare(
-                    'INSERT INTO complaint_attachments
-                     (complaint_id, file_path, original_name, mime_type, file_size)
-                     VALUES (?, ?, ?, ?, ?)'
-                )->execute([
-                    $complaintId,
-                    $relativePath,
-                    $file['original_name'],
-                    $file['mime_type'],
-                    $file['size'],
-                ]);
-            }
-
-            // Automatic allocation following PDF policy
-            $initialOfficer = assign_officer_for_complaint($complaintId, $departmentId, $categoryId, $wardId, $zoneId);
-            if ($initialOfficer === null) {
-                $initialOfficer = assign_complaint_to_intake($complaintId, $departmentId, $categoryId, $wardId, $zoneId);
-                $assignedToIntake = ($initialOfficer !== null);
-            }
-
-            if ($initialOfficer === null) {
-                throw new RuntimeException(
-                    'No eligible departmental or central intake officer is configured. Please contact the complaint administrator.'
-                );
-            }
-
-            $assignedOfficer = get_assigned_officer_for_complaint($complaintId);
-
-            // Keep the complaint and its original staff attribution atomic.
             $actor = $canSelectSubmissionSource ? $sourceUser : null;
             $registrationChannel = $actor !== null ? 'Staff'
                 : ($sourceUser !== null ? 'Other authenticated' : (!empty($_SESSION['user_id']) ? 'Unknown' : 'Citizen'));
-            $pdo->prepare(
-                'INSERT INTO complaint_registration_activity
-                    (complaint_id, registered_by_user_id, registered_by_name, registered_by_role,
-                     registration_channel, submission_source, registered_at)
-                 SELECT id, ?, ?, ?, ?, ?, created_at FROM complaints WHERE id = ?'
-            )->execute([
-                $actor !== null ? (int)$actor['id'] : null,
-                $actor['full_name'] ?? null,
-                $actor['role'] ?? null,
-                $registrationChannel,
-                $submissionSource,
-                $complaintId,
-            ]);
 
-            require_once __DIR__ . '/includes/complaint-sms.php';
-            scsms_capture($pdo,$complaintId,'registration',1,(int)$initialOfficer);
+            $created = create_smartcity_complaint($pdo, [
+                'citizen_name' => $name,
+                'mobile_no' => $mobile,
+                'email' => $email,
+                'communication_address' => $derivedLocationAddress,
+                'location_address' => $derivedLocationAddress,
+                'landmark' => $locationName,
+                'door_no' => $doorNo,
+                'assessment_no' => $assessmentNo,
+                'latitude' => $latitude,
+                'longitude' => $longitude,
+                'ward_id' => $wardId,
+                'zone_id' => $zoneId,
+                'category_id' => $categoryId,
+                'description' => $description,
+                'source' => $submissionSource,
+                'submission_source_detail' => $submissionSourceDetail,
+                'actor' => $actor,
+                'registration_channel' => $registrationChannel,
+                'history_remarks' => 'Complaint registered through the public website.',
+            ], $validFiles, $writtenFiles);
+
+            $complaintId = $created['complaint_id'];
+            $reference = $created['reference_no'];
+            $assignedToIntake = $created['assigned_to_intake'];
+            $assignedOfficer = $created['assigned_officer'];
+
             $pdo->commit();
 
             sccomplaint_otp_clear();
@@ -551,6 +396,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             audit_log(null, 'public_complaint_created', 'complaint', $complaintId, ['reference_no' => $reference]);
         } catch (Throwable $exception) {
             if ($pdo->inTransaction()) $pdo->rollBack();
+            foreach ($writtenFiles as $path) {
+                if (is_file($path)) @unlink($path);
+            }
             log_message('Complaint submission failed: ' . $exception->getMessage());
             $localDebug = APP_ENV === 'local'
                 && strtolower(str_replace('\\', '/', (string)realpath(__DIR__))) === 'd:/xampp/htdocs/test/smartcitytiruppur'
