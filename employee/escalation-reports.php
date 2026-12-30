@@ -211,8 +211,7 @@ $selected=null;$events=[];$assignments=[];$stageRows=[];$policy=null;$currentLev
 $stageIssue='';$nextPreview=['label'=>'No complaint selected','candidate'=>null];
 $stageOfficerPreviews=[];$routingReadiness=null;
 $complaintId=max(0,(int)($_GET['complaint_id']??0));
-$referenceSearch=trim((string)($_GET['reference_no']??''));
-$referenceSearch=substr($referenceSearch,0,45);
+$referenceSearch=normalize_complaint_reference_input(substr(trim((string)($_GET['reference_no']??'')),0,45));
 if ($tab==='journey' && $referenceSearch!=='' && $complaintId===0) {
     $resolveSql="SELECT id FROM complaints WHERE reference_no=? AND is_deleted=0";
     $resolveArgs=[$referenceSearch];

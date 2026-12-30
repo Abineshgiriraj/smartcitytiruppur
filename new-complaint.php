@@ -462,7 +462,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 );
             }
 
-            $reference = allocate_complaint_reference($pdo);
+            $reference = allocate_tcgrp_reference($pdo, $zoneId, $wardId);
 
             $pdo->prepare('UPDATE complaints SET reference_no = ? WHERE id = ?')
                 ->execute([$reference, $complaintId]);

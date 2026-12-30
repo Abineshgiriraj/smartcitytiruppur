@@ -4,7 +4,7 @@ if(PHP_SAPI!=='cli'){http_response_code(403);exit(2);}
 $mode=$argv[1]??'';$ref=$argv[2]??'';$expected=$argv[3]??'';
 $path=strtolower(str_replace('\\','/',(string)realpath(dirname(__DIR__))));
 if(count($argv)!==5||!in_array($mode,['--dry-run','--live-execute'],true)||
- !preg_match('/^[A-Za-z0-9_-]{1,25}$/D',$ref)||!preg_match('/^[1-9][0-9]*$/D',$expected)||
+ !preg_match('/^[A-Za-z0-9_-]{1,32}$/D',$ref)||!preg_match('/^[1-9][0-9]*$/D',$expected)||
  $argv[4]!=='--expect-db=smartcitytiruppur'||strtoupper(gethostname())!=='ICCCSERVER1'||
  $path!=='d:/xampp/htdocs/smartcitytiruppur'){fwrite(STDERR,"Invalid LIVE target or arguments.\n");exit(2);}
 require_once dirname(__DIR__).'/includes/bootstrap.php';

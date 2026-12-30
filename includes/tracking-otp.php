@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/login-otp-sms.php';
+require_once __DIR__.'/complaint-reference.php';
 
 function sctrack_config():array {
     $cfg=scsms_config();
@@ -17,9 +18,11 @@ function sctrack_mobile_sql(string $column):string {
     return "REGEXP_REPLACE(COALESCE(".$column.",''),'[[:space:]()+-]+','')";
 }
 function sctrack_target(PDO $pdo,string $mode,string $value):?array {
-    if ($mode==='reference' && preg_match('/^[A-Za-z0-9-]{1,50}$/D',$value)) {
+    if ($mode==='reference') {
+        $normalized=normalize_complaint_reference_input($value);
+        if (!preg_match('/^[A-Za-z0-9-]{1,50}$/D',$normalized)) return null;
         $q=$pdo->prepare('SELECT id,reference_no,mobile_no FROM complaints WHERE reference_no=? AND is_deleted=0 LIMIT 2');
-        $q->execute([$value]);$rows=$q->fetchAll(PDO::FETCH_ASSOC);
+        $q->execute([$normalized]);$rows=$q->fetchAll(PDO::FETCH_ASSOC);
         if(count($rows)!==1 || !($mobile=scsms_mobile($rows[0]['mobile_no'])))return null;
         return ['mode'=>'reference','complaint_id'=>(int)$rows[0]['id'],'reference'=>(string)$rows[0]['reference_no'],'mobile'=>$mobile];
     }
@@ -87,7 +90,7 @@ function sctrack_verify(PDO $pdo,string $otp):array {
         ($issued['mobile']??'')!==$mobile || !preg_match('/^[6-9][0-9]{9}$/D',$mobile) ||
         !preg_match('/^[0-9]{6}$/D',$otp)) return $fail;
     if (($issued['mode']??'')==='reference') {
-        $target=sctrack_target($pdo,'reference',(string)($issued['reference']??''));
+        $target=sctrack_target($pdo,'reference',normalize_complaint_reference_input((string)($issued['reference']??'')));
         if (!$target || $target['mobile']!==$mobile || $target['complaint_id']!==($issued['complaint_id']??0)) return $fail;
     }
     $q=$pdo->prepare("SELECT otp_hash FROM otp_requests WHERE id=? AND mobile_no=? AND purpose='tracking' AND verified_at IS NULL AND expires_at>=NOW() AND attempt_count<5");
@@ -114,7 +117,7 @@ function sctrack_grant_matches(array $grant,array $complaint,int $now):bool {
     if(($grant['mode']??'')==='mobile')return true;
     return ($grant['mode']??'')==='reference' &&
         (int)($grant['complaint_id']??0)===(int)$complaint['id'] &&
-        ($grant['reference']??'')===(string)($complaint['reference_no']??'');
+        normalize_complaint_reference_input((string)($grant['reference']??''))===normalize_complaint_reference_input((string)($complaint['reference_no']??''));
 }
 function sctrack_grant(PDO $pdo):array {
     $grant=$_SESSION['tracking_sms_verified']??[];
